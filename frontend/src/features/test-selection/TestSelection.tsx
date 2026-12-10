@@ -1,6 +1,6 @@
-import { CheckCircleFilled, CloudSyncOutlined, RobotOutlined, WarningFilled } from "@ant-design/icons";
+import { ArrowRightOutlined, CheckCircleFilled, CloudSyncOutlined, RobotOutlined, SearchOutlined, WarningFilled } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, App as AntApp, Button, Card, Col, List, Row, Space, Spin, Tag, Tree, Typography } from "antd";
+import { Alert, App as AntApp, Button, Card, Col, Input, List, Row, Space, Spin, Tag, Tree, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { api } from "../../api";
 import type { Project, TreeItem } from "../../types";
@@ -36,12 +36,14 @@ export default function TestSelection({
   project,
   tree,
   onSaved,
-  flushRef
+  flushRef,
+  onNext
 }: {
   project: Project;
   tree: TreeItem[];
   onSaved: (data: SelectionResult) => void;
   flushRef: MutableRefObject<(() => Promise<boolean>) | null>;
+  onNext?: () => void;
 }) {
   const { message } = AntApp.useApp();
   const queryClient = useQueryClient();
@@ -50,12 +52,22 @@ export default function TestSelection({
     () => new Set(all.filter((item) => item.node_type === "LEAF").map((item) => item.id)),
     [all]
   );
+  const parentKeys = useMemo(
+    () => all.filter((item) => item.children.length > 0).map((item) => item.id),
+    [all]
+  );
   const [draft, setDraft] = useState(project.selected_test_item_ids);
   const [saveState, setSaveState] = useState<"saved" | "dirty" | "saving" | "error">("saved");
+  const [keyword, setKeyword] = useState("");
+  const [expandedKeys, setExpandedKeys] = useState<React.Key[]>(parentKeys);
   const revisionRef = useRef(project.revision);
   const draftRef = useRef(draft);
   const timerRef = useRef<number | undefined>(undefined);
   const queueRef = useRef<Promise<boolean>>(Promise.resolve(true));
+
+  useEffect(() => {
+    setExpandedKeys(parentKeys);
+  }, [parentKeys]);
 
   useEffect(() => {
     revisionRef.current = project.revision;
@@ -134,19 +146,59 @@ export default function TestSelection({
   const recommended = new Map(
     advice.data?.response?.recommended_test_items.map((item) => [item.test_item_id, item]) ?? []
   );
-  const treeData = tree.map(function convert(item): any {
-    const recommendation = recommended.get(item.id);
+  const query = keyword.trim().toLowerCase();
+
+  function renderTitleText(text: string) {
+    if (!query) return text;
+    const idx = text.toLowerCase().indexOf(query);
+    if (idx < 0) return text;
+    return (
+      <>
+        {text.slice(0, idx)}
+        <span className="tree-match">{text.slice(idx, idx + query.length)}</span>
+        {text.slice(idx + query.length)}
+      </>
+    );
+  }
+
+  const { treeData, visibleLeaves, matchedParentKeys } = useMemo(() => {
+    const visibleLeafSet = new Set<string>();
+    const expandSet = new Set<string>();
+
+    function filterAndConvert(items: TreeItem[], ancestorMatched = false): any[] {
+      const result: any[] = [];
+      for (const item of items) {
+        const display = project.display_numbers[item.id] ? `${project.display_numbers[item.id]} ` : "";
+        const fullTitle = `${display}${item.title}`;
+        const selfMatch = !query || fullTitle.toLowerCase().includes(query);
+        const children = filterAndConvert(item.children, ancestorMatched || selfMatch);
+        if (!selfMatch && !ancestorMatched && children.length === 0) continue;
+        if (item.node_type === "LEAF") visibleLeafSet.add(item.id);
+        if (children.length > 0) expandSet.add(item.id);
+        const recommendation = recommended.get(item.id);
+        result.push({
+          key: item.id,
+          title: (
+            <div className="tree-title">
+              <span>{renderTitleText(fullTitle)}</span>
+              {recommendation && <Tag color="cyan">AI {Math.round(recommendation.confidence * 100)}%</Tag>}
+            </div>
+          ),
+          children
+        });
+      }
+      return result;
+    }
+
     return {
-      key: item.id,
-      title: (
-        <div className="tree-title">
-          <span>{project.display_numbers[item.id] ? `${project.display_numbers[item.id]} ` : ""}{item.title}</span>
-          {recommendation && <Tag color="cyan">AI {Math.round(recommendation.confidence * 100)}%</Tag>}
-        </div>
-      ),
-      children: item.children.map(convert)
+      treeData: filterAndConvert(tree),
+      visibleLeaves: visibleLeafSet,
+      matchedParentKeys: [...expandSet]
     };
-  });
+  }, [tree, query, project.display_numbers, advice.data]);
+
+  const activeExpandedKeys = query ? matchedParentKeys : expandedKeys;
+  const allExpanded = parentKeys.length > 0 && expandedKeys.length >= parentKeys.length;
 
   function acceptAdvice() {
     const ids = new Set(draftRef.current);
@@ -168,20 +220,56 @@ export default function TestSelection({
           <Card className="workspace-card" bordered={false}>
             <div className="section-heading">
               <div><Title level={3}>选择测试项目</Title><Text type="secondary">选择会自动保存；父节点会联动全部子项。</Text></div>
-              <Space>
+              <Space wrap>
                 {saveIndicator}
                 {saveState === "error" && <Button type="link" size="small" onClick={() => persist(draftRef.current)}>重试</Button>}
-                <Tag>{draft.length} 个叶子项目</Tag>
+                <Tag color="geekblue">已选 {draft.length} / {leaves.size} 项</Tag>
               </Space>
             </div>
-            <Tree
-              className="test-tree"
-              checkable
-              defaultExpandAll
-              checkedKeys={draft}
-              treeData={treeData}
-              onCheck={(keys) => schedule((keys as React.Key[]).map(String).filter((key) => leaves.has(key)))}
-            />
+            <div className="test-tree-toolbar">
+              <Input
+                className="test-tree-search"
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="搜索测试项目名称或编号"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+              />
+              {!query && parentKeys.length > 0 && (
+                <Button size="small" type="text" onClick={() => setExpandedKeys(allExpanded ? [] : parentKeys)}>
+                  {allExpanded ? "折叠全部章节" : "展开全部章节"}
+                </Button>
+              )}
+            </div>
+            {treeData.length ? (
+              <Tree
+                className="test-tree"
+                checkable
+                expandedKeys={activeExpandedKeys}
+                onExpand={(keys) => { if (!query) setExpandedKeys(keys); }}
+                checkedKeys={query ? draft.filter((id) => visibleLeaves.has(id)) : draft}
+                treeData={treeData}
+                onCheck={(keys) => {
+                  const checkedVisible = (keys as React.Key[]).map(String).filter((key) => leaves.has(key));
+                  if (!query) {
+                    schedule(checkedVisible);
+                  } else {
+                    const preserved = draftRef.current.filter((id) => !visibleLeaves.has(id));
+                    schedule([...preserved, ...checkedVisible]);
+                  }
+                }}
+              />
+            ) : (
+              <Alert type="info" showIcon message={`没有匹配“${keyword}”的测试项目`} />
+            )}
+            {onNext && (
+              <div className="step-next-bar">
+                <Text>{draft.length ? `已勾选 ${draft.length} 个测试项，可进入下一步上传测试照片与结果描述。` : "请至少勾选一个测试项目后再进入下一步。"}</Text>
+                <Button type="primary" disabled={!draft.length} onClick={onNext}>
+                  下一步：测试资料 <ArrowRightOutlined />
+                </Button>
+              </div>
+            )}
           </Card>
         </Col>
         <Col xs={24} lg={9}>

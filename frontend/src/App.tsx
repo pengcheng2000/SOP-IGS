@@ -1,16 +1,19 @@
 import {
   ArrowLeftOutlined,
+  ArrowRightOutlined,
   FileWordOutlined,
   FolderOpenOutlined,
   KeyOutlined,
   LogoutOutlined,
   PlusOutlined,
   SafetyCertificateOutlined,
+  SearchOutlined,
   ThunderboltOutlined,
   UserAddOutlined
 } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Alert,
   App as AntApp,
   Avatar,
   Button,
@@ -39,10 +42,16 @@ import CreateProjectDialog from "./components/CreateProjectDialog";
 import FeishuQrLogin from "./components/FeishuQrLogin";
 import ProjectDeleteButton from "./components/ProjectDeleteButton";
 import TestPeriodInput from "./components/TestPeriodInput";
+import WorkerStatusBadge from "./components/WorkerStatusBadge";
 import BoostProjectCard from "./features/boost/BoostProjectCard";
 import BoostWorkspace, { useBoostConfig } from "./features/boost/BoostWorkspace";
 import CabinetPlanWorkspace, { CabinetPlanCard, useCabinetPlanConfig } from "./features/cabinet-plan/CabinetPlanWorkspace";
 import type { CabinetPlanProject } from "./features/cabinet-plan/types";
+import ProductPlanWorkspace, { ProductPlanCard, useProductPlanConfig } from "./features/product-plan/ProductPlanWorkspace";
+import type { ProductPlanProject } from "./features/product-plan/types";
+import { BUSINESSES, type BusinessKind, type DocumentKind, type ProductPlanKind } from "./projectKinds";
+import { navigateHash, parseHashRoute, type AppRoute } from "./hashRoute";
+import { formatLocalDateTime } from "./time";
 import type { BoostProject } from "./features/boost/types";
 import GenerationPanel from "./features/generation/GenerationPanel";
 import PhotoWorkspace from "./features/photos/PhotoWorkspace";
@@ -125,20 +134,74 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
   );
 }
 
-function ProjectList({ onOpen, onOpenBoost, onOpenPlan }: { onOpen: (project: Project) => void; onOpenBoost: (project: BoostProject) => void; onOpenPlan: (project: CabinetPlanProject) => void }) {
+function ProjectList({
+  onOpen,
+  onOpenBoost,
+  onOpenPlan,
+  onOpenProductPlan,
+}: {
+  onOpen: (project: Project) => void;
+  onOpenBoost: (project: BoostProject) => void;
+  onOpenPlan: (project: CabinetPlanProject) => void;
+  onOpenProductPlan: (project: ProductPlanProject) => void;
+}) {
   const { message } = AntApp.useApp();
   const queryClient = useQueryClient();
   const [modalOpen, setModalOpen] = useState(false);
+  const [businessFilter, setBusinessFilter] = useState<"all" | BusinessKind>("all");
+  const [docFilter, setDocFilter] = useState<"all" | DocumentKind>("all");
+  const [keyword, setKeyword] = useState("");
   const projects = useQuery({ queryKey: ["projects"], queryFn: () => api<Project[]>("/api/projects") });
   const boostProjects = useQuery({ queryKey: ["boost-projects"], queryFn: () => api<BoostProject[]>("/api/boost/projects") });
   const boostConfig = useBoostConfig();
   const planConfig = useCabinetPlanConfig();
+  const aioConfig = useProductPlanConfig("aio");
+  const batteryBoxConfig = useProductPlanConfig("battery-box");
   const planProjects = useQuery({ queryKey: ["cabinet-plan-projects"], queryFn: () => api<CabinetPlanProject[]>("/api/cabinet-plans/projects") });
-  const listItems = [
-    ...(planProjects.data ?? []).map((project) => ({ kind: "cabinet-plan" as const, project, updatedAt: project.updated_at })),
-    ...(projects.data ?? []).map((project) => ({ kind: "cabinet" as const, project, updatedAt: project.updated_at })),
-    ...(boostProjects.data ?? []).map((project) => ({ kind: "boost" as const, project, updatedAt: project.updated_at }))
-  ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const aioProjects = useQuery({ queryKey: ["product-plan-projects", "aio"], queryFn: () => api<ProductPlanProject[]>("/api/product-plans/aio/projects") });
+  const batteryBoxProjects = useQuery({ queryKey: ["product-plan-projects", "battery-box"], queryFn: () => api<ProductPlanProject[]>("/api/product-plans/battery-box/projects") });
+  const listItems = useMemo(
+    () =>
+      [
+        ...(planProjects.data ?? []).map((project) => ({ kind: "cabinet-plan" as const, business: "cabinet" as BusinessKind, docType: "plan" as DocumentKind, project, updatedAt: project.updated_at })),
+        ...(aioProjects.data ?? []).map((project) => ({ kind: "product-plan" as const, business: "aio" as BusinessKind, docType: "plan" as DocumentKind, project, updatedAt: project.updated_at })),
+        ...(batteryBoxProjects.data ?? []).map((project) => ({ kind: "product-plan" as const, business: "battery-box" as BusinessKind, docType: "plan" as DocumentKind, project, updatedAt: project.updated_at })),
+        ...(projects.data ?? []).map((project) => ({ kind: "cabinet" as const, business: "cabinet" as BusinessKind, docType: "report" as DocumentKind, project, updatedAt: project.updated_at })),
+        ...(boostProjects.data ?? []).map((project) => ({ kind: "boost" as const, business: "boost" as BusinessKind, docType: "plan" as DocumentKind, project, updatedAt: project.updated_at }))
+      ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [planProjects.data, aioProjects.data, batteryBoxProjects.data, projects.data, boostProjects.data]
+  );
+  const countsByBusiness = useMemo(() => {
+    const counts: Record<string, number> = { all: listItems.length };
+    for (const item of listItems) counts[item.business] = (counts[item.business] ?? 0) + 1;
+    return counts;
+  }, [listItems]);
+  const showDocFilter = businessFilter === "all" || businessFilter === "cabinet";
+  const filteredItems = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    return listItems.filter((item) => {
+      if (businessFilter !== "all" && item.business !== businessFilter) return false;
+      if (showDocFilter && docFilter !== "all" && item.docType !== docFilter) return false;
+      if (!q) return true;
+      return (
+        item.project.name.toLowerCase().includes(q) ||
+        (item.project.description || "").toLowerCase().includes(q)
+      );
+    });
+  }, [listItems, businessFilter, docFilter, showDocFilter, keyword]);
+  const createProductPlan = useMutation({
+    mutationFn: ({ kind, name, description }: { kind: ProductPlanKind; name?: string; description?: string }) =>
+      api<ProductPlanProject>(`/api/product-plans/${kind}/projects`, {
+        method: "POST",
+        body: JSON.stringify({ name: name || "", description: description || "" })
+      }),
+    onSuccess: (project) => {
+      queryClient.invalidateQueries({ queryKey: ["product-plan-projects", project.product_kind] });
+      setModalOpen(false);
+      onOpenProductPlan(project);
+    },
+    onError: (error) => message.error(error.message)
+  });
   const createPlan = useMutation({
     mutationFn: (values: { name?: string; description?: string }) => api<CabinetPlanProject>("/api/cabinet-plans/projects", { method: "POST", body: JSON.stringify({ name: values.name || "", description: values.description || "" }) }),
     onSuccess: (project) => { queryClient.invalidateQueries({ queryKey: ["cabinet-plan-projects"] }); setModalOpen(false); onOpenPlan(project); },
@@ -174,33 +237,96 @@ function ProjectList({ onOpen, onOpenBoost, onOpenPlan }: { onOpen: (project: Pr
         </div>
         <Button type="primary" size="large" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>新建项目</Button>
       </section>
-      {projects.isLoading || boostProjects.isLoading || planProjects.isLoading ? <Skeleton active /> : listItems.length ? (
+      {listItems.length > 0 && (
+        <section className="project-toolbar" aria-label="项目筛选与搜索">
+          <div className="project-filter-tabs" role="tablist">
+            {[
+              { value: "all" as const, label: "全部" },
+              ...BUSINESSES.map((b) => ({ value: b.value, label: b.label }))
+            ].map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={businessFilter === tab.value}
+                className={`project-filter-tab ${businessFilter === tab.value ? "is-active" : ""}`}
+                onClick={() => {
+                  setBusinessFilter(tab.value);
+                  if (tab.value !== "all" && tab.value !== "cabinet") setDocFilter("all");
+                }}
+              >
+                <span>{tab.label}</span>
+                <span className="project-filter-count">{countsByBusiness[tab.value] ?? 0}</span>
+              </button>
+            ))}
+          </div>
+          <div className="project-toolbar-right">
+            {showDocFilter && (
+              <Select
+                className="project-doc-filter"
+                value={docFilter}
+                onChange={(value) => setDocFilter(value)}
+                options={[
+                  { value: "all", label: "全部类型" },
+                  { value: "report", label: "测试报告" },
+                  { value: "plan", label: "测试方案" }
+                ]}
+              />
+            )}
+            <Input
+              className="project-search"
+              allowClear
+              prefix={<SearchOutlined />}
+              placeholder="搜索项目名称或说明"
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+            />
+          </div>
+        </section>
+      )}
+      {projects.isLoading || boostProjects.isLoading || planProjects.isLoading || aioProjects.isLoading || batteryBoxProjects.isLoading ? <Skeleton active /> : filteredItems.length ? (
         <Row gutter={[18, 18]}>
-          {listItems.map((item) => item.kind === "cabinet-plan" ? (
+          {filteredItems.map((item) => item.kind === "cabinet-plan" ? (
             <Col xs={24} lg={12} xl={8} key={`plan-${item.project.id}`}><CabinetPlanCard project={item.project} onOpen={onOpenPlan} onDeleted={() => queryClient.invalidateQueries({ queryKey: ["cabinet-plan-projects"] })} /></Col>
+          ) : item.kind === "product-plan" ? (
+            <Col xs={24} lg={12} xl={8} key={`pp-${item.project.product_kind}-${item.project.id}`}><ProductPlanCard project={item.project} onOpen={onOpenProductPlan} onDeleted={() => queryClient.invalidateQueries({ queryKey: ["product-plan-projects", item.project.product_kind] })} /></Col>
           ) : item.kind === "boost" ? (
             <Col xs={24} lg={12} xl={8} key={item.project.id}><BoostProjectCard project={item.project} onOpen={onOpenBoost} onDeleted={() => queryClient.invalidateQueries({ queryKey: ["boost-projects"] })} /></Col>
           ) : (
             <Col xs={24} lg={12} xl={8} key={item.project.id}>
               <Card className="project-card" hoverable onClick={() => onOpen(item.project)} actions={[<ProjectDeleteButton key="delete" name={item.project.name} path={`/api/projects/${item.project.id}`} onDeleted={() => queryClient.invalidateQueries({ queryKey: ["projects"] })} />]}>
-                <div className="project-card-head"><div className="project-icon"><FolderOpenOutlined /></div><Space size={4}><Tag color="blue">工商业柜</Tag><Tag>测试报告</Tag><Tag color={item.project.status === "active" ? "green" : "default"}>{item.project.status === "active" ? "进行中" : item.project.status}</Tag></Space></div>
-                <Title level={4}>{item.project.name}</Title>
-                <Paragraph ellipsis={{ rows: 2 }}>{item.project.description || "尚未填写项目说明"}</Paragraph>
-                <div className="project-stats"><span><b>{item.project.selected_test_item_ids.length}</b> 测试项</span><span><b>{item.project.photo_count}</b> 照片</span><span>版本 {item.project.document_version}</span></div>
+                <div className="project-card-head"><div className="project-icon"><FolderOpenOutlined /></div><Space size={4} wrap><Tag color="blue">工商业柜</Tag><Tag color="green">测试报告</Tag></Space></div>
+                <Title level={4} className="project-card-title" ellipsis={{ rows: 2, tooltip: item.project.name }}>{item.project.name}</Title>
+                <Paragraph className="project-card-desc" ellipsis={{ rows: 2 }}>{item.project.description || "选择测试项目、上传照片，生成测试报告"}</Paragraph>
+                <div className="project-card-footer">
+                  <div className="project-stats"><span><b>{item.project.selected_test_item_ids.length}</b> 测试项</span><span><b>{item.project.photo_count}</b> 照片</span><span>版本 {item.project.document_version}</span></div>
+                  <div className="project-updated">更新于 {formatLocalDateTime(item.project.updated_at)}</div>
+                </div>
               </Card>
             </Col>
           ))}
         </Row>
-      ) : <Empty description="还没有 SOP 项目" />}
+      ) : listItems.length ? (
+        <Empty description="当前筛选条件下没有匹配的项目">
+          <Button onClick={() => { setBusinessFilter("all"); setDocFilter("all"); setKeyword(""); }}>清除筛选</Button>
+        </Empty>
+      ) : (
+        <Empty description="还没有 SOP 项目">
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>立即新建第一个项目</Button>
+        </Empty>
+      )}
       {modalOpen && <CreateProjectDialog
-        busy={create.isPending || createBoost.isPending || createPlan.isPending}
+        busy={create.isPending || createBoost.isPending || createPlan.isPending || createProductPlan.isPending}
         boostAvailable={Boolean(boostConfig.data?.available)}
         cabinetPlanAvailable={Boolean(planConfig.data?.available)}
+        aioAvailable={Boolean(aioConfig.data?.available)}
+        batteryBoxAvailable={Boolean(batteryBoxConfig.data?.available)}
         onCancel={() => setModalOpen(false)}
         onCreate={({ business, document, name, description }) => {
           const values = { name: name ?? "", description: description ?? "" };
           if (business === "cabinet" && document === "plan") createPlan.mutate(values);
           else if (business === "boost") createBoost.mutate(values);
+          else if (business === "aio" || business === "battery-box") createProductPlan.mutate({ kind: business, ...values });
           else create.mutate(values);
         }}
       />}
@@ -208,7 +334,7 @@ function ProjectList({ onOpen, onOpenBoost, onOpenPlan }: { onOpen: (project: Pr
   );
 }
 
-function BasicInfo({ project, onSaved }: { project: Project; onSaved: (project: Project) => void }) {
+function BasicInfo({ project, onSaved, onNext }: { project: Project; onSaved: (project: Project) => void; onNext: () => void }) {
   const { message } = AntApp.useApp();
   const [form] = Form.useForm();
   useEffect(() => form.setFieldsValue(project), [form, project]);
@@ -239,15 +365,37 @@ function BasicInfo({ project, onSaved }: { project: Project; onSaved: (project: 
           <Col xs={24} md={12}><Form.Item name="product_info" label="产品信息（用于 AI 建议）"><Input.TextArea rows={4} /></Form.Item></Col>
           <Col xs={24} md={12}><Form.Item name="project_differences" label="项目差异（用于 AI 建议）"><Input.TextArea rows={4} /></Form.Item></Col>
         </Row>
-        <Button type="primary" htmlType="submit" loading={save.isPending}>保存基础信息</Button>
+        <div className="step-form-actions">
+          <Button type="primary" htmlType="submit" loading={save.isPending}>保存基础信息</Button>
+          <Button onClick={onNext}>下一步：测试项目 <ArrowRightOutlined /></Button>
+        </div>
       </Form>
     </Card>
   );
 }
 
-function Workspace({ initial, onBack, isAdmin }: { initial: Project; onBack: () => void; isAdmin: boolean }) {
+function Workspace({
+  initial,
+  onBack,
+  isAdmin,
+  initialStep,
+  onStepChange
+}: {
+  initial: Project;
+  onBack: () => void;
+  isAdmin: boolean;
+  initialStep?: string;
+  onStepChange?: (step: string) => void;
+}) {
+  const validSteps = ["basic", "tests", "photos", "generate"];
   const [project, setProject] = useState(initial);
-  const [step, setStep] = useState("basic");
+  const [step, setStepState] = useState(initialStep && validSteps.includes(initialStep) ? initialStep : "basic");
+  useEffect(() => {
+    setProject(initial);
+  }, [initial.id]);
+  useEffect(() => {
+    if (initialStep && validSteps.includes(initialStep) && initialStep !== step) setStepState(initialStep);
+  }, [initialStep]);
   const selectionFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => api<{ items: TreeItem[] }>("/api/templates/1/test-items") });
   const flat = useMemo(() => flatten(catalog.data?.items ?? []), [catalog.data]);
@@ -263,23 +411,50 @@ function Workspace({ initial, onBack, isAdmin }: { initial: Project; onBack: () 
       const saved = await selectionFlushRef.current();
       if (!saved) return;
     }
-    setStep(value);
+    setStepState(value);
+    onStepChange?.(value);
   }
   return (
     <main className="workspace-shell">
-      <div className="workspace-top"><Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack}>返回项目列表</Button><div><Text className="eyebrow">工商业柜 · 测试报告</Text><Title level={2}>{project.name}</Title></div><Tag color="green">编辑中 · 已保存</Tag></div>
+      <div className="workspace-top">
+        <div className="workspace-top-left">
+          <Button type="text" className="workspace-top-back" icon={<ArrowLeftOutlined />} onClick={onBack}>返回项目列表</Button>
+          <div><Text className="eyebrow">工商业柜 · 测试报告</Text><Title level={2}>{project.name}</Title></div>
+        </div>
+        <Tag color="green">工商业柜 · 测试报告</Tag>
+      </div>
       <Segmented className="workspace-nav" block options={steps} value={step} onChange={(value) => void changeStep(String(value))} />
-      {step === "basic" && <BasicInfo project={project} onSaved={(updated) => { setProject(updated); api(`/api/projects/${project.id}/ai-advice`, { method: "POST" }).catch(() => undefined); }} />}
+      {step === "basic" && (
+        <BasicInfo
+          project={project}
+          onSaved={(updated) => { setProject(updated); api(`/api/projects/${project.id}/ai-advice`, { method: "POST" }).catch(() => undefined); }}
+          onNext={() => void changeStep("tests")}
+        />
+      )}
       {step === "tests" && (catalog.isLoading ? <Skeleton active /> : (
         <TestSelection
           project={project}
           tree={catalog.data?.items ?? []}
           onSaved={(data) => setProject((current) => ({ ...current, ...data }))}
           flushRef={selectionFlushRef}
+          onNext={() => void changeStep("photos")}
         />
       ))}
-      {step === "photos" && <PhotoWorkspace project={project} leafItems={selectedLeaves} />}
-      {step === "generate" && <GenerationPanel project={project} isAdmin={isAdmin} />}
+      {step === "photos" && (
+        <PhotoWorkspace
+          project={project}
+          leafItems={selectedLeaves}
+          onNext={() => void changeStep("generate")}
+          onGoTests={() => void changeStep("tests")}
+        />
+      )}
+      {step === "generate" && (
+        <GenerationPanel
+          project={project}
+          isAdmin={isAdmin}
+          onNavigateStep={(target) => void changeStep(target)}
+        />
+      )}
     </main>
   );
 }
@@ -389,15 +564,76 @@ function ChangePassword({ open, onClose }: { open: boolean; onClose: () => void 
   );
 }
 
+function RouteWorkspace({
+  route,
+  cached,
+  onBack,
+  onStepChange,
+  isAdmin
+}: {
+  route: Exclude<AppRoute, { kind: "list" }>;
+  cached?: Project | BoostProject | CabinetPlanProject | ProductPlanProject;
+  onBack: () => void;
+  onStepChange: (step: string) => void;
+  isAdmin: boolean;
+}) {
+  const endpoint =
+    route.kind === "cabinet"
+      ? `/api/projects/${route.id}`
+      : route.kind === "boost"
+        ? `/api/boost/projects/${route.id}`
+        : route.kind === "cabinet-plan"
+          ? `/api/cabinet-plans/projects/${route.id}`
+          : `/api/product-plans/${route.kind}/projects/${route.id}`;
+  const hasMatchingCache = cached && cached.id === route.id;
+  const query = useQuery({
+    queryKey: ["route-project", route.kind, route.id],
+    queryFn: () => api<Project | BoostProject | CabinetPlanProject | ProductPlanProject>(endpoint),
+    enabled: !hasMatchingCache,
+    retry: false
+  });
+  const data = hasMatchingCache ? cached : query.data;
+  if (!data) {
+    if (query.isError) {
+      return (
+        <main className="workspace-shell">
+          <Alert
+            type="error"
+            showIcon
+            message="项目不存在或无权访问"
+            description={query.error instanceof Error ? query.error.message : "请返回项目列表重新选择"}
+            action={<Button type="primary" size="small" onClick={onBack}>返回项目列表</Button>}
+          />
+        </main>
+      );
+    }
+    return <div className="center-screen"><Spin size="large" /></div>;
+  }
+  if (route.kind === "cabinet") {
+    return <Workspace initial={data as Project} onBack={onBack} isAdmin={isAdmin} initialStep={route.step} onStepChange={onStepChange} />;
+  }
+  if (route.kind === "boost") {
+    return <BoostWorkspace initial={data as BoostProject} onBack={onBack} isAdmin={isAdmin} initialStep={route.step} onStepChange={onStepChange} />;
+  }
+  if (route.kind === "cabinet-plan") {
+    return <CabinetPlanWorkspace initial={data as CabinetPlanProject} onBack={onBack} isAdmin={isAdmin} initialStep={route.step} onStepChange={onStepChange} />;
+  }
+  return <ProductPlanWorkspace initial={data as ProductPlanProject} onBack={onBack} isAdmin={isAdmin} initialStep={route.step} onStepChange={onStepChange} />;
+}
+
 function AppContent() {
   const [user, setUser] = useState<User>();
   const [checking, setChecking] = useState(true);
-  const [activeProject, setActiveProject] = useState<Project>();
-  const [activeBoostProject, setActiveBoostProject] = useState<BoostProject>();
-  const [activePlanProject, setActivePlanProject] = useState<CabinetPlanProject>();
+  const [route, setRoute] = useState<AppRoute>(() => parseHashRoute(window.location.hash));
+  const [cachedProject, setCachedProject] = useState<Project | BoostProject | CabinetPlanProject | ProductPlanProject>();
   const [userModal, setUserModal] = useState(false);
   const [passwordModal, setPasswordModal] = useState(false);
   const queryClient = useQueryClient();
+  useEffect(() => {
+    const onHashChange = () => setRoute(parseHashRoute(window.location.hash));
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
   useEffect(() => {
     api<User>("/api/auth/me")
       .then((value) => { setCsrfToken(value.csrf_token); setUser(value); })
@@ -406,18 +642,68 @@ function AppContent() {
   }, []);
   if (checking) return <div className="center-screen"><Spin size="large" /></div>;
   if (!user) return <Login onLogin={setUser} />;
-  async function logout() { await api("/api/auth/logout", { method: "POST" }); setCsrfToken(); setActiveProject(undefined); setActiveBoostProject(undefined); setActivePlanProject(undefined); queryClient.clear(); setUser(undefined); }
+  function openRoute(next: AppRoute, project?: Project | BoostProject | CabinetPlanProject | ProductPlanProject) {
+    setCachedProject(project);
+    setRoute(next);
+    navigateHash(next);
+  }
+  function goHome() {
+    setCachedProject(undefined);
+    setRoute({ kind: "list" });
+    navigateHash({ kind: "list" });
+  }
+  async function logout() {
+    await api("/api/auth/logout", { method: "POST" });
+    setCsrfToken();
+    setCachedProject(undefined);
+    setRoute({ kind: "list" });
+    navigateHash({ kind: "list" }, true);
+    queryClient.clear();
+    setUser(undefined);
+  }
+  const inWorkspace = route.kind !== "list";
   return (
     <Layout className="app-layout">
       <Header className="app-header">
-        <div className="header-brand"><BrandLogo compact /><div><b>SOP 智能生成</b><small>DOCUMENT ENGINE</small></div></div>
-        <Space><Text>你好，{user.display_name}</Text>{user.role === "admin" && <Button type="text" icon={<UserAddOutlined />} onClick={() => setUserModal(true)}>账号</Button>}{user.can_change_password && <Button type="text" icon={<KeyOutlined />} onClick={() => setPasswordModal(true)}>修改密码</Button>}<Button type="text" icon={<LogoutOutlined />} onClick={logout}>退出</Button></Space>
+        <button
+          type="button"
+          className={`header-brand ${inWorkspace ? "is-clickable" : ""}`}
+          onClick={inWorkspace ? goHome : undefined}
+          title={inWorkspace ? "返回项目列表" : undefined}
+        >
+          <BrandLogo compact />
+          <div><b>SOP 智能生成</b><small>DOCUMENT ENGINE</small></div>
+        </button>
+        <Space>
+          <WorkerStatusBadge />
+          <Text>你好，{user.display_name}</Text>
+          {user.role === "admin" && <Button type="text" icon={<UserAddOutlined />} onClick={() => setUserModal(true)}>账号</Button>}
+          {user.can_change_password && <Button type="text" icon={<KeyOutlined />} onClick={() => setPasswordModal(true)}>修改密码</Button>}
+          <Button type="text" icon={<LogoutOutlined />} onClick={logout}>退出</Button>
+        </Space>
       </Header>
       <Content>
-        {activeProject ? <Workspace initial={activeProject} onBack={() => setActiveProject(undefined)} isAdmin={user.role === "admin"} />
-          : activeBoostProject ? <BoostWorkspace initial={activeBoostProject} onBack={() => setActiveBoostProject(undefined)} isAdmin={user.role === "admin"} />
-            : activePlanProject ? <CabinetPlanWorkspace initial={activePlanProject} onBack={() => setActivePlanProject(undefined)} isAdmin={user.role === "admin"} />
-            : <ProjectList onOpen={setActiveProject} onOpenBoost={setActiveBoostProject} onOpenPlan={setActivePlanProject} />}
+        {route.kind !== "list" ? (
+          <RouteWorkspace
+            key={`${route.kind}:${route.id}`}
+            route={route}
+            cached={cachedProject}
+            onBack={goHome}
+            onStepChange={(step) => {
+              const updated: AppRoute = { ...route, step };
+              setRoute(updated);
+              navigateHash(updated, true);
+            }}
+            isAdmin={user.role === "admin"}
+          />
+        ) : (
+          <ProjectList
+            onOpen={(p) => openRoute({ kind: "cabinet", id: p.id, step: "basic" }, p)}
+            onOpenBoost={(p) => openRoute({ kind: "boost", id: p.id, step: "source" }, p)}
+            onOpenPlan={(p) => openRoute({ kind: "cabinet-plan", id: p.id, step: "source" }, p)}
+            onOpenProductPlan={(p) => openRoute({ kind: p.product_kind, id: p.id, step: "source" }, p)}
+          />
+        )}
       </Content>
       <UserAdmin open={userModal} onClose={() => setUserModal(false)} currentUserId={user.id} />
       <ChangePassword open={passwordModal} onClose={() => setPasswordModal(false)} />

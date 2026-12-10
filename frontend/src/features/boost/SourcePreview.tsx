@@ -1,4 +1,5 @@
-import { Collapse, Empty, Image, Tag, Typography } from "antd";
+import { Button, Collapse, Empty, Image, Tag, Typography } from "antd";
+import { useEffect, useState } from "react";
 import type { SourceDocument, SourceItem, SourceTableCell } from "./types";
 
 const { Text } = Typography;
@@ -74,12 +75,38 @@ function numberItems(chapterNumber: number, items: SourceItem[]): (string | unde
   });
 }
 
-export default function SourcePreview({ document, startNumber = 2 }: { document: SourceDocument; startNumber?: number }) {
+export default function SourcePreview({
+  document,
+  startNumber = 2,
+  showRevisions = true,
+}: {
+  document: SourceDocument;
+  startNumber?: number;
+  showRevisions?: boolean;
+}) {
+  const [activeKeys, setActiveKeys] = useState<string[]>(["0"]);
+  useEffect(() => {
+    setActiveKeys(document.chapters.length ? ["0"] : []);
+  }, [document]);
+
   if (!document.chapters.length) return <Empty description="没有可生成的章节" />;
+  const allKeys = document.chapters.map((_, index) => String(index));
+  const allExpanded = activeKeys.length === allKeys.length;
   return (
     <div className="source-preview">
+      <div className="source-preview-toolbar">
+        <Text type="secondary">共 {document.chapters.length} 个测试章节</Text>
+        <Button
+          size="small"
+          type="text"
+          onClick={() => setActiveKeys(allExpanded ? [] : allKeys)}
+        >
+          {allExpanded ? "折叠全部章节" : "展开全部章节"}
+        </Button>
+      </div>
       <Collapse
-        defaultActiveKey={["0"]}
+        activeKey={activeKeys}
+        onChange={(keys) => setActiveKeys(Array.isArray(keys) ? keys.map(String) : [String(keys)])}
         items={document.chapters.map((chapter, index) => {
           const chapterNumber = index + startNumber;
           const numbers = numberItems(chapterNumber, chapter.items);
@@ -94,7 +121,7 @@ export default function SourcePreview({ document, startNumber = 2 }: { document:
           };
         })}
       />
-      {document.revision_history.length > 0 && (
+      {showRevisions && document.revision_history.length > 0 && (
         <div className="preview-revisions">
           <Tag>版本修改记录</Tag>
           {document.revision_history.map((line, index) => <div key={index}>{line}</div>)}

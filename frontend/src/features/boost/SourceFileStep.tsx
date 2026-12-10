@@ -1,46 +1,28 @@
-import { CloudUploadOutlined, DownloadOutlined, FileExcelOutlined, FileTextOutlined } from "@ant-design/icons";
+import { ArrowRightOutlined, CloudUploadOutlined, DownloadOutlined, FileExcelOutlined, FileTextOutlined } from "@ant-design/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, App as AntApp, Button, Card, Descriptions, Progress, Skeleton, Space, Tag, Typography, Upload } from "antd";
+import { App as AntApp, Button, Card, Collapse, Descriptions, Progress, Skeleton, Space, Tag, Typography, Upload } from "antd";
 import { useState } from "react";
 import { api, uploadWithProgress } from "../../api";
+import SourceIssueList from "../../components/SourceIssueList";
 import { formatLocalDateTime } from "../../time";
-import type { BoostConfig, BoostProject, ParseIssue, SourceFile } from "./types";
+import type { BoostConfig, BoostProject, SourceFile } from "./types";
 import SourcePreview, { PreviewItem } from "./SourcePreview";
 
 const { Title, Text } = Typography;
 
-function IssueList({ issues, templateAvailable }: { issues: ParseIssue[]; templateAvailable: boolean }) {
-  if (!issues.length) return null;
-  const bySheet = new Map<string, ParseIssue[]>();
-  for (const issue of issues) bySheet.set(issue.sheet || "工作簿", [...(bySheet.get(issue.sheet || "工作簿") ?? []), issue]);
-  return (
-    <div className="source-issues">
-      {[...bySheet.entries()].map(([sheet, entries]) => (
-        <Alert
-          key={sheet}
-          type={entries.some((issue) => issue.severity === "error") ? "error" : "warning"}
-          showIcon
-          message={sheet}
-          action={templateAvailable && entries.some((issue) => issue.code === "NO_FORMAT_COLUMN") ? (
-            <Button type="primary" danger icon={<DownloadOutlined />} href="/api/boost/input-template">下载标准模板</Button>
-          ) : undefined}
-          description={
-            <ul>
-              {entries.map((issue, index) => (
-                <li key={index}>
-                  {issue.cell && <Tag color={issue.severity === "error" ? "red" : "orange"}>{issue.cell}</Tag>}
-                  {issue.message}
-                </li>
-              ))}
-            </ul>
-          }
-        />
-      ))}
-    </div>
-  );
-}
-
-export default function SourceFileStep({ project, config, onChanged }: { project: BoostProject; config: BoostConfig; onChanged: (source: SourceFile) => void }) {
+export default function SourceFileStep({
+  project,
+  config,
+  onChanged,
+  onNext,
+  nextLabel = "下一步：信息确认",
+}: {
+  project: BoostProject;
+  config: BoostConfig;
+  onChanged: (source: SourceFile) => void;
+  onNext?: () => void;
+  nextLabel?: string;
+}) {
   const { message } = AntApp.useApp();
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState<{ percent: number; stage: "uploading" | "processing" }>();
@@ -110,13 +92,34 @@ export default function SourceFileStep({ project, config, onChanged }: { project
               { key: "images", label: "图片", children: current.image_count ?? 0 }
             ]}
           />
-          <IssueList issues={current.issues} templateAvailable={config.input_template_available} />
-          {current.document?.extra?.fields && <>
-            <Descriptions title="首页信息（从 Excel 读取）" bordered column={{xs:1,md:2}} items={Object.entries(current.document.extra.fields).map(([key,entry]) => ({key,label: config.fields.find(f => f.key === key)?.label ?? key,children: <div style={{whiteSpace:"pre-wrap"}}>{entry.value || "未填写"}<div><Text type="secondary">{entry.source}</Text></div></div>}))} />
-            <div>{current.document.extra.references?.map((line,i) => <p key={i}>{line}</p>)}</div>
-            {current.document.extra.environment && <PreviewItem item={current.document.extra.environment} />}
-            {current.document.extra.instruments && <PreviewItem item={current.document.extra.instruments} />}
-          </>}
+          <SourceIssueList issues={current.issues} templateHref={config.input_template_available ? "/api/boost/input-template" : undefined} />
+          {current.status === "parsed" && onNext && (
+            <div className="step-next-bar">
+              <Text>Excel 已解析完成，可预览下方章节内容或直接进入下一步。</Text>
+              <Button type="primary" onClick={onNext}>
+                {nextLabel} <ArrowRightOutlined />
+              </Button>
+            </div>
+          )}
+          {current.document?.extra?.fields && (
+            <Collapse
+              style={{ marginTop: 18 }}
+              items={[
+                {
+                  key: "home",
+                  label: "首页内容（1–4章）",
+                  children: (
+                    <>
+                      {current.document.extra.fields.scope_text?.value && <p>{current.document.extra.fields.scope_text.value}</p>}
+                      {current.document.extra.references?.map((line, i) => <p key={i}>{line}</p>)}
+                      {current.document.extra.environment && <PreviewItem item={current.document.extra.environment} />}
+                      {current.document.extra.instruments && <PreviewItem item={current.document.extra.instruments} />}
+                    </>
+                  ),
+                },
+              ]}
+            />
+          )}
           {current.document && <SourcePreview document={current.document} />}
         </div>
       )}

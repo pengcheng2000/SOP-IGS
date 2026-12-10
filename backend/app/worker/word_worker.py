@@ -15,14 +15,22 @@ from pathlib import Path
 from sqlalchemy import and_, or_, select
 
 from ..boost.bootstrap import bootstrap_boost
-from ..cabinet_plan.bootstrap import bootstrap_cabinet_plan
-from ..cabinet_plan.worker import claim_cabinet_plan_task, run_cabinet_plan_task
 from ..boost.worker import claim_boost_task, run_boost_task
 from ..bootstrap import bootstrap
+from ..cabinet_plan.bootstrap import bootstrap_cabinet_plan
+from ..cabinet_plan.worker import claim_cabinet_plan_task, run_cabinet_plan_task
 from ..config import get_settings
 from ..db import SessionLocal
 from ..domain.catalog import BY_ID
-from ..models import DocumentGenerationTask, DocumentTaskEvent, GeneratedDocument, WorkerHeartbeat, utcnow
+from ..models import (
+    DocumentGenerationTask,
+    DocumentTaskEvent,
+    GeneratedDocument,
+    WorkerHeartbeat,
+    utcnow,
+)
+from ..product_plan.bootstrap import bootstrap_product_plans
+from ..product_plan.worker import claim_product_plan_task, run_product_plan_task
 from ..services.docx import (
     DocPhoto,
     DocPhotoGroup,
@@ -366,12 +374,17 @@ def main() -> None:
     bootstrap()
     bootstrap_boost()
     bootstrap_cabinet_plan()
+    bootstrap_product_plans()
     settings = get_settings()
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
     threading.Thread(target=_heartbeat_loop, args=(worker_id,), daemon=True, name="heartbeat").start()
     LOGGER.info("Word worker started id=%s com=%s", worker_id, settings.word_com_enabled)
-    consumers = [(claim_task, run_task), (claim_boost_task, run_boost_task),
-                 (claim_cabinet_plan_task, run_cabinet_plan_task)]
+    consumers = [
+        (claim_task, run_task),
+        (claim_boost_task, run_boost_task),
+        (claim_cabinet_plan_task, run_cabinet_plan_task),
+        (claim_product_plan_task, run_product_plan_task),
+    ]
     next_queue = 0
     while True:
         for offset in range(len(consumers)):

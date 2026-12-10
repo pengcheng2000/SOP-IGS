@@ -1,10 +1,15 @@
 import {
   ArrowDownOutlined,
+  ArrowRightOutlined,
   ArrowUpOutlined,
+  CloseOutlined,
   CloudUploadOutlined,
   DeleteOutlined,
+  DownOutlined,
   EditOutlined,
-  PlusOutlined
+  FilterOutlined,
+  PlusOutlined,
+  UpOutlined
 } from "@ant-design/icons";
 import { DndContext, PointerSensor, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy } from "@dnd-kit/sortable";
@@ -99,6 +104,7 @@ function PhotoGroupCard({
   onFiles,
   onCaption,
   onDeletePhoto,
+  onDismissUpload,
   onRename,
   onDeleteGroup,
   onMoveGroup
@@ -109,6 +115,7 @@ function PhotoGroupCard({
   onFiles: (files: File[]) => void;
   onCaption: (photo: Photo, value: string) => void;
   onDeletePhoto: (photo: Photo) => void;
+  onDismissUpload: (uploadId: string) => void;
   onRename: () => void;
   onDeleteGroup: () => void;
   onMoveGroup: (direction: -1 | 1) => void;
@@ -164,7 +171,13 @@ function PhotoGroupCard({
       </div>
       {uploads.map((upload) => (
         <div className="upload-progress" key={upload.id}>
-          <div><Text>{upload.name}</Text><Text type={upload.stage === "failed" ? "danger" : "secondary"}>{upload.stage === "uploading" ? "上传中" : upload.stage === "processing" ? "服务器正在解析、旋转和压缩" : upload.error}</Text></div>
+          <div>
+            <Text>{upload.name}</Text>
+            <Space size={6}>
+              <Text type={upload.stage === "failed" ? "danger" : "secondary"}>{upload.stage === "uploading" ? "上传中" : upload.stage === "processing" ? "服务器正在解析、旋转和压缩" : upload.error}</Text>
+              {upload.stage === "failed" && <Button type="text" size="small" icon={<CloseOutlined />} aria-label="关闭失败提示" onClick={() => onDismissUpload(upload.id)} />}
+            </Space>
+          </div>
           <Progress percent={upload.percent} status={upload.stage === "failed" ? "exception" : upload.stage === "processing" ? "active" : "normal"} size="small" />
         </div>
       ))}
@@ -188,10 +201,14 @@ function PhotoGroupCard({
 
 export default function PhotoWorkspace({
   project,
-  leafItems
+  leafItems,
+  onNext,
+  onGoTests
 }: {
   project: Project;
   leafItems: TreeItem[];
+  onNext?: () => void;
+  onGoTests?: () => void;
 }) {
   const { message, modal } = AntApp.useApp();
   const queryClient = useQueryClient();
@@ -199,6 +216,8 @@ export default function PhotoWorkspace({
   const [uploads, setUploads] = useState<Record<string, UploadProgress>>({});
   const [groupDialog, setGroupDialog] = useState<{ testItemId: string; group?: PhotoGroup }>();
   const [groupTitle, setGroupTitle] = useState("");
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const groupsQuery = useQuery({
     queryKey: ["photo-groups", project.id],
     queryFn: () => api<PhotoGroup[]>(`/api/projects/${project.id}/photo-groups`)
@@ -342,53 +361,212 @@ export default function PhotoWorkspace({
     }
   }
 
+  function dismissUpload(uploadId: string) {
+    setUploads((current) => {
+      const next = { ...current };
+      delete next[uploadId];
+      return next;
+    });
+  }
+
+  function toggleCollapse(sectionId: string) {
+    setCollapsedIds((current) => {
+      const next = new Set(current);
+      if (next.has(sectionId)) next.delete(sectionId);
+      else next.add(sectionId);
+      return next;
+    });
+  }
+
+  const sectionStats = useMemo(() => {
+    function summarize(sectionGroups: PhotoGroup[]) {
+      let photoCount = 0;
+      let missingRequired = 0;
+      let missingRecommended = 0;
+      for (const group of sectionGroups) {
+        const count = (photosByGroup.get(group.id) ?? []).filter((p) => p.status !== "failed").length;
+        photoCount += count;
+        if (group.requiredness === "required" && count < group.min_photos) missingRequired += 1;
+        else if (group.requiredness === "recommended" && count < Math.max(1, group.min_photos)) missingRecommended += 1;
+      }
+      return { photoCount, missingRequired, missingRecommended };
+    }
+
+    const sampleGroups = groups.filter((group) => group.scope === "sample").sort((a, b) => a.sort_order - b.sort_order);
+    const items = [
+      { id: "sample", label: "4.3 样品照片", groups: sampleGroups, ...summarize(sampleGroups) },
+      ...leafItems.map((item) => {
+        const itemGroups = groups
+          .filter((group) => group.test_item_id === item.id)
+          .sort((left, right) => (left.source === right.source ? left.sort_order - right.sort_order : left.source === "template" ? -1 : 1));
+        const num = project.display_numbers[item.id];
+        return { id: item.id, label: num ? `${num} ${item.title}` : item.title, groups: itemGroups, ...summarize(itemGroups) };
+      })
+    ];
+    const totalPhotos = items.reduce((sum, item) => sum + item.photoCount, 0);
+    const totalMissingRequired = items.reduce((sum, item) => sum + item.missingRequired, 0);
+    const totalMissingRecommended = items.reduce((sum, item) => sum + item.missingRecommended, 0);
+    return { items, totalPhotos, totalMissingRequired, totalMissingRecommended };
+  }, [groups, leafItems, photosByGroup, project.display_numbers]);
+
+  const allSectionIds = sectionStats.items.map((item) => item.id);
+  const allCollapsed = allSectionIds.length > 0 && collapsedIds.size >= allSectionIds.length;
+
+  function jumpToSection(sectionId: string) {
+    if (onlyMissing) {
+      const target = sectionStats.items.find((item) => item.id === sectionId);
+      if (target && target.missingRequired === 0 && target.missingRecommended === 0) setOnlyMissing(false);
+    }
+    setCollapsedIds((current) => {
+      if (!current.has(sectionId)) return current;
+      const next = new Set(current);
+      next.delete(sectionId);
+      return next;
+    });
+    window.setTimeout(() => {
+      document.getElementById(`photo-section-${sectionId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 30);
+  }
+
+  const visibleSections = onlyMissing
+    ? sectionStats.items.filter((item) => item.missingRequired > 0 || item.missingRecommended > 0)
+    : sectionStats.items;
+
   return (
     <DndContext sensors={sensors} onDragEnd={dragEnd}>
       <div className="photo-sections">
-        <Card className="workspace-card photo-section" bordered={false}>
-          <div className="section-heading">
-            <div><Title level={4}>4.3 样品照片</Title><Text type="secondary">建议包含正面关门、正面开门和两张对角 45° 照片。缺图确认后仍可生成。</Text></div>
+        <Card className="workspace-card photo-overview" bordered={false}>
+          <div className="photo-overview-head">
+            <Space wrap size={8}>
+              <Tag color="geekblue">共 {sectionStats.totalPhotos} 张照片</Tag>
+              {sectionStats.totalMissingRequired > 0 ? (
+                <Tag color="error">必填缺项 {sectionStats.totalMissingRequired} 组</Tag>
+              ) : (
+                <Tag color="success">必填照片已齐</Tag>
+              )}
+              {sectionStats.totalMissingRecommended > 0 ? (
+                <Tag color="warning">推荐缺项 {sectionStats.totalMissingRecommended} 组</Tag>
+              ) : (
+                <Tag color="success">推荐照片已齐</Tag>
+              )}
+            </Space>
+            <Space wrap size={8}>
+              <Button
+                size="small"
+                type={onlyMissing ? "primary" : "default"}
+                ghost={onlyMissing}
+                icon={<FilterOutlined />}
+                onClick={() => setOnlyMissing((v) => !v)}
+              >
+                {onlyMissing ? "显示全部章节" : "仅看缺图章节"}
+              </Button>
+              <Button
+                size="small"
+                type="text"
+                onClick={() => setCollapsedIds(allCollapsed ? new Set() : new Set(allSectionIds))}
+              >
+                {allCollapsed ? "全部展开" : "全部收起"}
+              </Button>
+              {onNext && (
+                <Button type="primary" size="small" onClick={onNext}>
+                  下一步：生成文档 <ArrowRightOutlined />
+                </Button>
+              )}
+            </Space>
           </div>
-          <div className="photo-groups">
-            {groups.filter((group) => group.scope === "sample").sort((a, b) => a.sort_order - b.sort_order).map((group) => (
-              <PhotoGroupCard key={group.id} group={group} photos={photosByGroup.get(group.id) ?? []}
-                uploads={Object.values(uploads).filter((upload) => upload.id.startsWith(`${group.id}:`))}
-                onFiles={(files) => uploadFiles(group, files)} onCaption={updateCaption} onDeletePhoto={deletePhoto}
-                onRename={() => undefined} onDeleteGroup={() => undefined} onMoveGroup={() => undefined} />
-            ))}
-          </div>
+          {sectionStats.items.length > 1 && (
+            <div className="photo-jump-list" aria-label="章节快速跳转">
+              {sectionStats.items.map((sec) => {
+                const dotClass = sec.missingRequired > 0 ? "is-required" : sec.missingRecommended > 0 ? "is-recommended" : "is-ok";
+                return (
+                  <button key={sec.id} type="button" className="photo-jump-chip" onClick={() => jumpToSection(sec.id)}>
+                    <span className={`photo-jump-dot ${dotClass}`} />
+                    <span>{sec.label}</span>
+                    <Text type="secondary">({sec.photoCount})</Text>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </Card>
-        {leafItems.map((item) => {
-          const itemGroups = groups
-            .filter((group) => group.test_item_id === item.id)
-            .sort((left, right) => (left.source === right.source ? left.sort_order - right.sort_order : left.source === "template" ? -1 : 1));
+
+        {visibleSections.length === 0 && onlyMissing && (
+          <Card className="workspace-card" bordered={false}>
+            <Empty description="当前所有必填与推荐照片分组均已满足要求">
+              <Space>
+                <Button onClick={() => setOnlyMissing(false)}>查看全部章节</Button>
+                {onNext && <Button type="primary" onClick={onNext}>前往生成文档 <ArrowRightOutlined /></Button>}
+              </Space>
+            </Empty>
+          </Card>
+        )}
+
+        {visibleSections.map((sec) => {
+          const isSample = sec.id === "sample";
+          const collapsed = collapsedIds.has(sec.id);
           return (
-            <Card className="workspace-card photo-section" bordered={false} key={item.id}>
+            <Card
+              id={`photo-section-${sec.id}`}
+              className={`workspace-card photo-section ${collapsed ? "is-collapsed" : ""}`}
+              bordered={false}
+              key={sec.id}
+            >
               <div className="section-heading">
-                <div><Title level={4}>{project.display_numbers[item.id]} {item.title}</Title><Text type="secondary">照片按分组分别排版，不会跨分类混排。</Text></div>
-                <Button icon={<PlusOutlined />} onClick={() => { setGroupDialog({ testItemId: item.id }); setGroupTitle(""); }}>新增自定义分组</Button>
+                <div>
+                  <Space wrap size={8}>
+                    <Title level={4}>{sec.label}</Title>
+                    <Tag>{sec.photoCount} 张</Tag>
+                    {sec.missingRequired > 0 && <Tag color="error">缺必填 {sec.missingRequired}</Tag>}
+                    {sec.missingRecommended > 0 && <Tag color="warning">缺推荐 {sec.missingRecommended}</Tag>}
+                  </Space>
+                  <div>
+                    <Text type="secondary">
+                      {isSample ? "建议包含正面关门、正面开门和两张对角 45° 照片。缺图确认后仍可生成。" : "照片按分组分别排版，不会跨分类混排。"}
+                    </Text>
+                  </div>
+                </div>
+                <Space>
+                  {!isSample && (
+                    <Button icon={<PlusOutlined />} onClick={() => { setGroupDialog({ testItemId: sec.id }); setGroupTitle(""); }}>新增自定义分组</Button>
+                  )}
+                  <Button type="text" icon={collapsed ? <DownOutlined /> : <UpOutlined />} onClick={() => toggleCollapse(sec.id)}>
+                    {collapsed ? "展开" : "收起"}
+                  </Button>
+                </Space>
               </div>
-              <div className="photo-groups">
-                {itemGroups.map((group) => (
-                  <PhotoGroupCard
-                    key={group.id}
-                    group={group}
-                    photos={photosByGroup.get(group.id) ?? []}
-                    uploads={Object.values(uploads).filter((upload) => upload.id.startsWith(`${group.id}:`))}
-                    onFiles={(files) => uploadFiles(group, files)}
-                    onCaption={updateCaption}
-                    onDeletePhoto={deletePhoto}
-                    onRename={() => { setGroupDialog({ testItemId: item.id, group }); setGroupTitle(group.title); }}
-                    onDeleteGroup={() => deleteGroup(group)}
-                    onMoveGroup={(direction) => moveGroup(itemGroups, group, direction)}
-                  />
-                ))}
-              </div>
-              {notesQuery.isSuccess && <ResultNoteBox projectId={project.id} itemId={item.id} saved={notesQuery.data[item.id] ?? ""} />}
+              {!collapsed && (
+                <>
+                  <div className="photo-groups">
+                    {sec.groups.map((group) => (
+                      <PhotoGroupCard
+                        key={group.id}
+                        group={group}
+                        photos={photosByGroup.get(group.id) ?? []}
+                        uploads={Object.values(uploads).filter((upload) => upload.id.startsWith(`${group.id}:`))}
+                        onFiles={(files) => uploadFiles(group, files)}
+                        onCaption={updateCaption}
+                        onDeletePhoto={deletePhoto}
+                        onDismissUpload={dismissUpload}
+                        onRename={() => { if (!isSample) { setGroupDialog({ testItemId: sec.id, group }); setGroupTitle(group.title); } }}
+                        onDeleteGroup={() => { if (!isSample) deleteGroup(group); }}
+                        onMoveGroup={(direction) => { if (!isSample) void moveGroup(sec.groups, group, direction); }}
+                      />
+                    ))}
+                  </div>
+                  {!isSample && notesQuery.isSuccess && (
+                    <ResultNoteBox projectId={project.id} itemId={sec.id} saved={notesQuery.data[sec.id] ?? ""} />
+                  )}
+                </>
+              )}
             </Card>
           );
         })}
-        {!leafItems.length && <Empty description="请先选择测试项目" />}
+
+        {!leafItems.length && (
+          <Empty description="请先选择测试项目">
+            {onGoTests && <Button type="primary" onClick={onGoTests}>前往选择测试项目</Button>}
+          </Empty>
+        )}
       </div>
       <Modal
         title={groupDialog?.group ? "重命名自定义分组" : "新增自定义分组"}

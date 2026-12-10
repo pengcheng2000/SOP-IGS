@@ -1,0 +1,67 @@
+template_key: aio-test-plan
+version: '1'
+manifest_version: '1'
+source_sha256: 31072c1bf106821f6627f22cfeb0fc268c471fa35454dbd11fea8ed53c229b0d
+master_sha256: 035b21802f8b75cf5fdafbc1d32d996cee36cd861325b38a1dcec55fc95bd3b9
+fields:
+- key: document_title
+  label: 文档标题
+  required: true
+- key: scope_text
+  label: 适用范围
+  required: true
+  multiline: true
+- key: title_subject
+  label: 标题栏名称
+  required: true
+  multiline: true
+  placeholder: 例如：CPS ESS-项目简称（支持两行）
+- key: document_number
+  label: 电子文件名
+  required: true
+  placeholder: 例如：201050164 MTR
+- key: document_code
+  label: 编码
+  required: true
+- key: document_version
+  label: 版本
+  required: true
+- key: archive_month
+  label: 归档年月
+  type: month
+  required: true
+- key: product_line
+  label: 所属产品
+  placeholder: 例如：CPS ESS
+- key: drafter
+  label: 拟制
+- key: reviewer_1
+  label: 审核1
+- key: reviewer_2
+  label: 审核2
+- key: reviewer_3
+  label: 审核3
+- key: standardizer
+  label: 标准化
+- key: approver
+  label: 批准
+heading_numbering:
+  num_id: '9100'
+  ilvl_by_level:
+    1: 0
+    2: 1
+    3: 2
+    4: 3
+list_abstract_nums:
+  decimal: '9201'
+  letter: '9202'
+  bullet: '9203'
+  circle: '9204'
+floating_drawings: 0
+table_header_bold: false
+input:
+  revision_sheet: 版本修改记录
+  ignored_sheets:
+  - 填写说明
+  - 首页
+approved_master_sha256: 035b21802f8b75cf5fdafbc1d32d996cee36cd861325b38a1dcec55fc95bd3b9

@@ -1,10 +1,12 @@
-import { ArrowLeftOutlined, CloudUploadOutlined, DownloadOutlined, FileExcelOutlined } from "@ant-design/icons";
+import { ArrowLeftOutlined, ArrowRightOutlined, CloudUploadOutlined, DownloadOutlined, FileExcelOutlined, FileTextOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, App, Button, Card, Col, Collapse, DatePicker, Descriptions, Form, Input, Progress, Row, Segmented, Skeleton, Space, Tag, Typography, Upload } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useState } from "react";
 import { api, uploadWithProgress } from "../../api";
 import ProjectDeleteButton from "../../components/ProjectDeleteButton";
+import SourceIssueList from "../../components/SourceIssueList";
+import { formatLocalDateTime } from "../../time";
 import BoostGenerationPanel from "../boost/BoostGenerationPanel";
 import SourcePreview, { PreviewItem, PreviewItems } from "../boost/SourcePreview";
 import type { SourceFile } from "../boost/types";
@@ -21,12 +23,15 @@ export function useCabinetPlanConfig() {
 export function CabinetPlanCard({ project, onOpen, onDeleted }: { project: CabinetPlanProject; onOpen: (p: CabinetPlanProject) => void; onDeleted: () => void }) {
   return <Card className="project-card" hoverable onClick={() => onOpen(project)} actions={[<ProjectDeleteButton key="delete" name={project.name} path={`${BASE}/projects/${project.id}`} onDeleted={onDeleted} />]}>
     <div className="project-card-head"><div className="project-icon"><FileExcelOutlined /></div><Space size={4}><Tag color="blue">工商业柜</Tag><Tag color="cyan">测试方案</Tag></Space></div>
-    <Title level={4}>{project.name}</Title><Paragraph ellipsis={{ rows: 2 }}>{project.description || "编辑 Excel，一键生成测试方案"}</Paragraph>
-    <div className="project-stats"><span><b>{project.source_file?.chapter_count ?? 0}</b> 章节</span><span><b>{project.source_file?.image_count ?? 0}</b> 图片</span><span>{project.source_file ? project.source_file.status === "parsed" ? "已解析" : "需修正 Excel" : "待上传 Excel"}</span></div>
+    <Title level={4} className="project-card-title">{project.name}</Title><Paragraph className="project-card-desc" ellipsis={{ rows: 2 }}>{project.description || "编辑 Excel，一键生成测试方案"}</Paragraph>
+    <div className="project-card-footer">
+      <div className="project-stats"><span><b>{project.source_file?.chapter_count ?? 0}</b> 章节</span><span><b>{project.source_file?.image_count ?? 0}</b> 图片</span><span>{project.source_file ? project.source_file.status === "parsed" ? "已解析" : "需修正 Excel" : "待上传 Excel"}</span></div>
+      <div className="project-updated">更新于 {formatLocalDateTime(project.updated_at)}</div>
+    </div>
   </Card>;
 }
 
-function Information({ project, config, onSaved }: { project: CabinetPlanProject; config: CabinetPlanConfig; onSaved: () => void }) {
+function Information({ project, config, onSaved, onGoSource, onNext }: { project: CabinetPlanProject; config: CabinetPlanConfig; onSaved: () => void; onGoSource: () => void; onNext: () => void }) {
   const { message } = App.useApp();
   const [form] = Form.useForm();
   const imported = config.fields.filter(f => project.field_sources[f.key]?.kind === "excel");
@@ -45,7 +50,7 @@ function Information({ project, config, onSaved }: { project: CabinetPlanProject
   });
   return <Card className="workspace-card" bordered={false}>
     <div className="section-heading"><div><Title level={3}>信息确认</Title><Text type="secondary">Excel 已填写的信息直接使用；需要修改时，请编辑 Excel 后重新上传。</Text></div><Tag color="green">只补缺项</Tag></div>
-    {!project.source_file && <Alert type="info" showIcon message="请先上传测试需求表，系统将自动读取已有信息。" />}
+    {!project.source_file && <Alert type="info" showIcon message="请先上传测试需求表，系统将自动读取已有信息。" action={<Button size="small" type="link" onClick={onGoSource}>前往上传 <ArrowRightOutlined /></Button>} />}
     {project.source_file && <>
       <Descriptions title="已从 Excel 读取" column={{ xs: 1, md: 2 }} styles={{ label: { whiteSpace: "nowrap", width: 100 } }} bordered size="small" items={imported.map(f => ({ key: f.key, label: f.label, span: f.multiline || f.key === "document_title" ? { xs: 1, md: 2 } : 1,
         children: <><div style={{ whiteSpace: "pre-wrap" }}>{project.resolved_fields[f.key]}</div><Text type="secondary">{project.field_sources[f.key]?.cell}</Text></> }))} />
@@ -61,13 +66,16 @@ function Information({ project, config, onSaved }: { project: CabinetPlanProject
           </Form.Item>}
         </Col>)}</Row>
         {!missing.length && <Text type="success">文档所需信息已全部在 Excel 中填写。</Text>}
-        <div><Button type="primary" htmlType="submit" loading={save.isPending}>保存补充信息</Button></div>
+        <div className="step-form-actions">
+          <Button type="primary" htmlType="submit" loading={save.isPending}>保存补充信息</Button>
+          <Button onClick={onNext}>前往生成方案 <ArrowRightOutlined /></Button>
+        </div>
       </Form>
     </>}
   </Card>;
 }
 
-function SourceStep({ project, onChanged }: { project: CabinetPlanProject; onChanged: () => void }) {
+function SourceStep({ project, onChanged, onNext }: { project: CabinetPlanProject; onChanged: () => void; onNext: () => void }) {
   const { message } = App.useApp();
   const cache = useQueryClient();
   const [progress, setProgress] = useState<{ percent: number; stage: string }>();
@@ -88,26 +96,52 @@ function SourceStep({ project, onChanged }: { project: CabinetPlanProject; onCha
   const document = current?.document;
   return <Card className="workspace-card" bordered={false}>
     <div className="section-heading"><div><Title level={3}>上传测试需求</Title><Text type="secondary">使用工商业柜标准模板，在 Excel 中完成测试内容取舍。上传后预览章节并检查信息。</Text></div></div>
-    <div className="template-banner"><div><h4>工商业柜测试方案标准模板</h4><p>保留首页示意，每个测试工作表即一个章节（工作表名称为章节标题），已标注列表与表格格式；请阅读填写说明和内容核对。</p></div><Button type="primary" icon={<DownloadOutlined />} href={`${BASE}/input-template`}>下载标准模板</Button></div>
+    <div className="template-banner"><div className="template-banner-text"><FileTextOutlined className="template-banner-icon" /><div><h4>工商业柜测试方案标准模板</h4><p>保留首页示意，每个测试工作表即一个章节（工作表名称为章节标题），已标注列表与表格格式；请阅读填写说明和内容核对。</p></div></div><Button type="primary" icon={<DownloadOutlined />} href={`${BASE}/input-template`}>下载标准模板</Button></div>
     <Upload.Dragger accept=".xlsx" showUploadList={false} disabled={Boolean(progress)} beforeUpload={file => { void upload(file); return false; }}>
       <p className="ant-upload-drag-icon"><CloudUploadOutlined /></p><p className="ant-upload-text">{current ? "上传新的 Excel，替换当前输入版本" : "拖入或点击上传测试需求 Excel"}</p><p className="ant-upload-hint">A–N 列内容，O 列格式，P 列以后为填写说明；网页无需重复填写 Excel 已有信息。</p>
     </Upload.Dragger>
     {progress && <Progress percent={progress.stage === "processing" ? 100 : progress.percent} status="active" format={() => progress.stage === "processing" ? "解析中" : `${progress.percent}%`} />}
     {source.isLoading ? <Skeleton active /> : current && <div className="source-current">
       <Space wrap><a href={`${BASE}/source-files/${current.id}/original`}>{current.original_filename}</a><Tag color={current.status === "parsed" ? "green" : "red"}>{current.status === "parsed" ? "解析完成" : "需要修正"}</Tag><Text>{current.chapter_count || 0} 个测试章节 · {current.image_count || 0} 张图片</Text></Space>
-      {current.issues.map((issue, i) => <Alert key={i} showIcon type={issue.severity} message={`${issue.sheet}${issue.cell ? `!${issue.cell}` : ""}：${issue.message}`} style={{ marginTop: 12 }} />)}
+      <SourceIssueList issues={current.issues} templateHref={`${BASE}/input-template`} />
+      {current.status === "parsed" && (
+        <div className="step-next-bar">
+          <Text>Excel 已解析完成，可预览下方章节内容或直接进入下一步确认信息。</Text>
+          <Button type="primary" onClick={onNext}>下一步：信息确认 <ArrowRightOutlined /></Button>
+        </div>
+      )}
       {document && <>
         <Collapse style={{ marginTop: 18 }} items={[{ key: "home", label: "首页内容（1–4章）", children: <><p>{document.extra.fields.scope_text?.value}</p>{document.extra.references.map((s, i) => <p key={i}>{s}</p>)}{document.extra.environment && <PreviewItem item={document.extra.environment} />}{document.extra.instruments && <PreviewItem item={document.extra.instruments} />}</> }]} />
-        <SourcePreview document={document} startNumber={1} />
-        <Collapse items={[{ key: "closing", label: "6. 出厂配置确认", children: <PreviewItems items={document.extra.closing} /> }, { key: "version", label: "7. 版本修改记录", children: "日期将在提交生成任务时按北京时间自动生成，版本取首页或补充信息。" }]} />
+        <SourcePreview document={document} startNumber={1} showRevisions={false} />
+        <Collapse style={{ marginTop: 12 }} items={[{ key: "closing", label: "6. 出厂配置确认", children: <PreviewItems items={document.extra.closing} /> }, { key: "version", label: "7. 版本修改记录", children: "日期将在提交生成任务时按北京时间自动生成，版本取首页或补充信息。" }]} />
       </>}
     </div>}
     {source.isError && <Alert type="error" message={source.error.message} />}
   </Card>;
 }
 
-export default function CabinetPlanWorkspace({ initial, onBack, isAdmin }: { initial: CabinetPlanProject; onBack: () => void; isAdmin: boolean }) {
-  const [step, setStep] = useState("source");
+export default function CabinetPlanWorkspace({
+  initial,
+  onBack,
+  isAdmin,
+  initialStep,
+  onStepChange,
+}: {
+  initial: CabinetPlanProject;
+  onBack: () => void;
+  isAdmin: boolean;
+  initialStep?: string;
+  onStepChange?: (step: string) => void;
+}) {
+  const validSteps = ["source", "info", "generate"];
+  const [step, setStepState] = useState(initialStep && validSteps.includes(initialStep) ? initialStep : "source");
+  useEffect(() => {
+    if (initialStep && validSteps.includes(initialStep) && initialStep !== step) setStepState(initialStep);
+  }, [initialStep]);
+  function setStep(next: string) {
+    setStepState(next);
+    onStepChange?.(next);
+  }
   const cache = useQueryClient();
   const config = useCabinetPlanConfig();
   const projectQuery = useQuery({ queryKey: ["cabinet-plan-project", initial.id], queryFn: () => api<CabinetPlanProject>(`${BASE}/projects/${initial.id}`), initialData: initial });
@@ -118,12 +152,18 @@ export default function CabinetPlanWorkspace({ initial, onBack, isAdmin }: { ini
     cache.invalidateQueries({ queryKey: ["cabinet-plan-preflight", initial.id] });
   }
   return <main className="workspace-shell">
-    <div className="workspace-top"><Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack}>返回项目列表</Button><div><Text className="eyebrow">工商业柜 · 测试方案</Text><Title level={2}>{project.name}</Title></div><Tag color="cyan">Excel 生成方案</Tag></div>
+    <div className="workspace-top">
+      <div className="workspace-top-left">
+        <Button className="workspace-top-back" type="text" icon={<ArrowLeftOutlined />} onClick={onBack}>返回项目列表</Button>
+        <div><Text className="eyebrow">工商业柜 · 测试方案</Text><Title level={2}>{project.name}</Title></div>
+      </div>
+      <Tag color="cyan">Excel 生成方案</Tag>
+    </div>
     <Segmented className="workspace-nav" block value={step} onChange={v => setStep(String(v))} options={[{ value: "source", label: "01 上传测试需求" }, { value: "info", label: "02 信息确认" }, { value: "generate", label: "03 生成方案" }]} />
     {config.isLoading ? <Skeleton active /> : !config.data?.available ? <Alert showIcon type="error" message="工商业柜方案模板不可用，请联系管理员" /> : <>
-      {step === "source" && <SourceStep project={project} onChanged={refresh} />}
-      {step === "info" && <Information project={project} config={config.data} onSaved={refresh} />}
-      {step === "generate" && <BoostGenerationPanel project={project} isAdmin={isAdmin} apiBase={BASE} queryPrefix="cabinet-plan" sourceLabel="测试需求表" />}
+      {step === "source" && <SourceStep project={project} onChanged={refresh} onNext={() => setStep("info")} />}
+      {step === "info" && <Information project={project} config={config.data} onSaved={refresh} onGoSource={() => setStep("source")} onNext={() => setStep("generate")} />}
+      {step === "generate" && <BoostGenerationPanel project={project} isAdmin={isAdmin} apiBase={BASE} queryPrefix="cabinet-plan" sourceLabel="测试需求表" onNavigateStep={(target) => setStep(target)} />}
     </>}
   </main>;
 }

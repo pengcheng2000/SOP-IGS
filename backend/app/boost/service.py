@@ -140,13 +140,21 @@ def resolved_metadata(project, data, source=None):
     for field in data.get("fields", []):
         key = field["key"]
         entry = home.get(key, {})
-        value = (
-            entry.get("value", "")
-            if home
-            else (getattr(project, field["column"]) if field.get("column") else stored.get(key, ""))
-        )
-        values[key] = (value or "").strip()
-        origins[key] = {"kind": "excel" if home else "legacy", "cell": entry.get("source", "")}
+        if home:
+            excel_val = (entry.get("value") or "").strip()
+            supplement = (
+                getattr(project, field["column"]) if field.get("column") else stored.get(key, "")
+            )
+            supplement = (supplement or "").strip()
+            values[key] = excel_val or supplement
+            origins[key] = {
+                "kind": "excel" if excel_val else ("supplement" if supplement else "missing"),
+                "cell": entry.get("source", ""),
+            }
+        else:
+            value = getattr(project, field["column"]) if field.get("column") else stored.get(key, "")
+            values[key] = (value or "").strip()
+            origins[key] = {"kind": "legacy", "cell": ""}
     if not home:
         base = values.get("project_name") or project.name
         base = re.sub(r"升压一体机(?:测试需求)?$", "", base).rstrip()
@@ -195,7 +203,7 @@ def preflight(db: Session, project: BoostProject, settings: BoostSettings) -> di
         blockers.append(
             {
                 "code": "MISSING_REQUIRED_FIELD",
-                "message": "请在 Excel 首页填写：" + "、".join(missing)
+                "message": "请补充必填信息：" + "、".join(missing)
                 if source and (source.document or {}).get("extra")
                 else "请填写：" + "、".join(missing),
             }

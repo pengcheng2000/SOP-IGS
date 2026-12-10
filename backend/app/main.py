@@ -17,11 +17,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from .api import admin, advice, auth, generation, photos, projects
 from .boost.api import router as boost_router
 from .boost.bootstrap import bootstrap_boost
-from .cabinet_plan.bootstrap import bootstrap_cabinet_plan
-from .cabinet_plan.api import router as cabinet_plan_router
 from .bootstrap import bootstrap
+from .cabinet_plan.api import router as cabinet_plan_router
+from .cabinet_plan.bootstrap import bootstrap_cabinet_plan
 from .config import REPOSITORY_ROOT, get_settings
 from .db import engine
+from .product_plan.api import router as product_plan_router
+from .product_plan.bootstrap import bootstrap_product_plans
 
 
 class JsonFormatter(logging.Formatter):
@@ -49,6 +51,7 @@ async def lifespan(app: FastAPI):
     bootstrap()
     bootstrap_boost()
     bootstrap_cabinet_plan()
+    bootstrap_product_plans()
     yield
 
 
@@ -123,6 +126,7 @@ app.include_router(advice.router, prefix="/api")
 app.include_router(generation.router, prefix="/api")
 app.include_router(boost_router, prefix="/api")
 app.include_router(cabinet_plan_router, prefix="/api")
+app.include_router(product_plan_router, prefix="/api")
 
 frontend_dist = REPOSITORY_ROOT / "frontend" / "dist"
 if frontend_dist.is_dir():

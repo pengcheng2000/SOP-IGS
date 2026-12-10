@@ -7,6 +7,7 @@ export type BoostField = {
   type?: "month";
   fixed_lines?: string[];
   placeholder?: string;
+  legacy_only?: boolean;
 };
 
 export type BoostConfig = {

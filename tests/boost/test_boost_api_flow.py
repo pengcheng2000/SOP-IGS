@@ -118,8 +118,9 @@ def test_boost_project_flow(tmp_path: Path, monkeypatch):
         assert approved.status_code == 200 and approved.json()["status"] == "approved"
 
         # New home-driven projects need no duplicate web metadata.
-        from openpyxl import load_workbook
         from io import BytesIO
+
+        from openpyxl import load_workbook
         home_project = client.post("/api/boost/projects", json={}, headers=headers).json()
         standard = load_workbook(BytesIO(template.content))
         standard["首页"]["C52"] = "HOME-API-001"
@@ -135,15 +136,69 @@ def test_boost_project_flow(tmp_path: Path, monkeypatch):
         assert refreshed["field_sources"]["document_title"]["cell"] == "首页!A1"
         assert client.get(f"/api/boost/projects/{home_project['id']}/preflight").json()["ready"]
 
+        # Missing fields in Excel home can be supplemented on the web, while non-empty Excel fields win.
+        sup_project = client.post("/api/boost/projects", json={}, headers=headers).json()
+        blank_book = load_workbook(BytesIO(template.content))
+        blank_book["首页"]["C52"] = ""
+        blank_book["首页"]["C45"] = ""
+        blank_stream = BytesIO()
+        blank_book.save(blank_stream)
+        sup_source = client.post(
+            f"/api/boost/projects/{sup_project['id']}/source-file",
+            files={"file": ("缺项首页.xlsx", blank_stream.getvalue())},
+            headers=headers,
+        )
+        assert sup_source.status_code == 201 and sup_source.json()["status"] == "parsed"
+        before_sup = client.get(f"/api/boost/projects/{sup_project['id']}/preflight").json()
+        assert not before_sup["ready"]
+        assert before_sup["blockers"][0]["code"] == "MISSING_REQUIRED_FIELD"
+        sup_state = client.get(f"/api/boost/projects/{sup_project['id']}").json()
+        assert sup_state["field_sources"]["document_number"]["kind"] == "missing"
+        assert sup_state["field_sources"]["drafter"]["kind"] == "missing"
+        patched = client.patch(
+            f"/api/boost/projects/{sup_project['id']}",
+            json={
+                "revision": sup_state["revision"],
+                "document_number": "WEB-SUP-001",
+                "fields": {"drafter": "网页补填拟制", "document_title": "不应覆盖Excel标题"},
+            },
+            headers=headers,
+        )
+        assert patched.status_code == 200, patched.text
+        patched_data = patched.json()
+        assert patched_data["resolved_fields"]["document_number"] == "WEB-SUP-001"
+        assert patched_data["field_sources"]["document_number"]["kind"] == "supplement"
+        assert patched_data["resolved_fields"]["drafter"] == "网页补填拟制"
+        assert patched_data["field_sources"]["drafter"]["kind"] == "supplement"
+        assert patched_data["resolved_fields"]["document_title"] == blank_book["首页"]["A1"].value
+        assert patched_data["field_sources"]["document_title"]["kind"] == "excel"
+        assert client.get(f"/api/boost/projects/{sup_project['id']}/preflight").json()["ready"]
+        sup_task = client.post(
+            f"/api/boost/projects/{sup_project['id']}/generations",
+            json={"idempotency_key": "boost-sup-gen-1"},
+            headers=headers,
+        )
+        assert sup_task.status_code == 202, sup_task.text
+        sup_claimed = claim_boost_task("test-worker")
+        assert sup_claimed == sup_task.json()["id"]
+        run_boost_task(sup_claimed)
+        sup_docs = client.get(f"/api/boost/projects/{sup_project['id']}/documents").json()
+        sup_docx = client.get(sup_docs[0]["download_url"]).content
+        from zipfile import ZipFile
+        with ZipFile(BytesIO(sup_docx)) as zf:
+            doc_xml = zf.read("word/document.xml").decode("utf-8")
+        assert "WEB-SUP-001" in doc_xml
+        assert "网页补填拟制" in doc_xml
+
         # A changed master must revoke old manual approval, even with no approval key.
+        from app.boost.bootstrap import bootstrap_boost
         from app.db import SessionLocal
         from app.models import Template
-        from app.boost.bootstrap import bootstrap_boost
         with SessionLocal.begin() as db:
             row = db.get(Template, boost_config["template_id"])
             row.master_sha256 = "0" * 64
             row.status = "approved"
-        from app.boost.settings import load_manifest, get_boost_settings
+        from app.boost.settings import get_boost_settings, load_manifest
         unreviewed = dict(load_manifest(get_boost_settings().template_dir))
         unreviewed.pop("approved_master_sha256", None)
         monkeypatch.setattr("app.boost.bootstrap.load_manifest", lambda _: unreviewed)

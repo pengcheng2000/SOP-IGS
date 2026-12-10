@@ -66,7 +66,13 @@ def generate_boost_docx(
 ) -> dict:
     document = normalize(document)
     fields = dict(fields)
-    fields.update({k: v["value"] for k, v in document.extra.get("fields", {}).items()})
+    fields.update(
+        {
+            k: v["value"]
+            for k, v in document.extra.get("fields", {}).items()
+            if (v.get("value") or "").strip()
+        }
+    )
     if not document.chapters:
         raise DocxGenerationError("INVALID_SOURCE_DOCUMENT", "测试项分类表没有可生成的章节")
     manifest = load_manifest(master.parent)

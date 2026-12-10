@@ -1,4 +1,4 @@
-import { CheckCircleFilled, FileWordOutlined } from "@ant-design/icons";
+import { ArrowRightOutlined, CheckCircleFilled, DownloadOutlined, FileWordOutlined } from "@ant-design/icons";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, App as AntApp, Avatar, Button, Card, Checkbox, Col, Collapse, Descriptions, List, Progress, Row, Statistic, Tag, Timeline, Typography } from "antd";
 import { useEffect, useState } from "react";
@@ -9,7 +9,15 @@ import type { GenerationTask, Preflight, Project } from "../../types";
 
 const { Title, Text } = Typography;
 
-export default function GenerationPanel({ project, isAdmin }: { project: Project; isAdmin: boolean }) {
+export default function GenerationPanel({
+  project,
+  isAdmin,
+  onNavigateStep
+}: {
+  project: Project;
+  isAdmin: boolean;
+  onNavigateStep?: (step: "basic" | "tests" | "photos") => void;
+}) {
   const { message } = AntApp.useApp();
   const [taskId, setTaskId] = useState<string>();
   const [warningsAccepted, setWarningsAccepted] = useState(false);
@@ -46,8 +54,24 @@ export default function GenerationPanel({ project, isAdmin }: { project: Project
   });
 
   const current = task.data;
+  const isRunning = Boolean(current && !["succeeded", "failed"].includes(current.status));
   const slow = current && current.phase_elapsed_seconds >= 45 && !current.stalled;
-  const canGenerate = Boolean(preflight.data?.ready) && (!preflight.data?.warning_confirmation_required || warningsAccepted);
+  const canGenerate = Boolean(preflight.data?.ready) && (!preflight.data?.warning_confirmation_required || warningsAccepted) && !isRunning;
+  const latestDoc = documents.data?.[0];
+
+  function blockerAction(code: string) {
+    if (!onNavigateStep) return undefined;
+    if (code === "MISSING_REQUIRED_FIELD") {
+      return <Button size="small" type="link" onClick={() => onNavigateStep("basic")}>前往填写 <ArrowRightOutlined /></Button>;
+    }
+    if (code === "INVALID_SELECTION") {
+      return <Button size="small" type="link" onClick={() => onNavigateStep("tests")}>前往选择 <ArrowRightOutlined /></Button>;
+    }
+    if (code === "IMAGE_PROCESSING_FAILED" || code === "MISSING_REQUIRED_PHOTO_GROUP") {
+      return <Button size="small" type="link" onClick={() => onNavigateStep("photos")}>前往补传 <ArrowRightOutlined /></Button>;
+    }
+    return undefined;
+  }
 
   return (
     <Row gutter={20}>
@@ -63,17 +87,33 @@ export default function GenerationPanel({ project, isAdmin }: { project: Project
             <Col span={8}><Statistic title="无照片章节" value={preflight.data?.without_photos.length ?? 0} /></Col>
           </Row>
           {preflight.data?.blockers.map((item) => (
-            <Alert key={item.code} type="error" showIcon message={item.message} description={item.photo_groups?.map((group) => `${group.title}（${group.photo_count}/${group.min_photos}）`).join("、")} />
+            <Alert
+              key={item.code}
+              type="error"
+              showIcon
+              message={item.message}
+              description={item.photo_groups?.map((group) => `${group.title}（${group.photo_count}/${group.min_photos}）`).join("、")}
+              action={blockerAction(item.code)}
+            />
           ))}
           {preflight.data?.warnings.map((item) => (
-            <Alert key={item.code} type="warning" showIcon message={item.message} description={item.photo_groups?.map((group) => `${group.title}（${group.photo_count}/${Math.max(1, group.min_photos)} 张）`).join("、")} />
+            <Alert
+              key={item.code}
+              type="warning"
+              showIcon
+              message={item.message}
+              description={item.photo_groups?.map((group) => `${group.title}（${group.photo_count}/${Math.max(1, group.min_photos)} 张）`).join("、")}
+              action={onNavigateStep && item.code === "MISSING_RECOMMENDED_PHOTO_GROUP" ? (
+                <Button size="small" type="link" onClick={() => onNavigateStep("photos")}>去补传 <ArrowRightOutlined /></Button>
+              ) : undefined}
+            />
           ))}
           {preflight.data?.warning_confirmation_required && (
             <Checkbox className="warning-confirm" checked={warningsAccepted} onChange={(event) => setWarningsAccepted(event.target.checked)}>
               我已确认上述推荐照片暂缺，仍继续生成本次 DOCX
             </Checkbox>
           )}
-          <Button type="primary" size="large" icon={<FileWordOutlined />} disabled={!canGenerate} loading={generate.isPending} onClick={() => generate.mutate()}>生成 DOCX</Button>
+          <Button type="primary" size="large" icon={<FileWordOutlined />} disabled={!canGenerate} loading={generate.isPending || isRunning} onClick={() => generate.mutate()}>生成 DOCX</Button>
 
           {current && (
             <div className="task-progress">
@@ -83,6 +123,12 @@ export default function GenerationPanel({ project, isAdmin }: { project: Project
                 status={current.status === "failed" ? "exception" : current.status === "succeeded" ? "success" : "active"}
                 strokeColor={current.phase === "word_finalizing" ? { from: "#0f766e", to: "#5eead4" } : undefined}
               />
+              {current.status === "succeeded" && latestDoc && (
+                <div className="task-success-cta">
+                  <Text strong>文档已生成完成，可直接下载</Text>
+                  <Button type="primary" icon={<DownloadOutlined />} href={latestDoc.download_url}>下载最新 DOCX</Button>
+                </div>
+              )}
               {slow && <Alert type="info" showIcon message="当前阶段耗时较长，但 Worker 心跳正常" description="Word 正在处理分页、图片和目录；图片越多，耗时越长。" />}
               {current.stalled && <Alert type="error" showIcon message="任务可能已经卡住" description="超过 120 秒没有收到 Worker 心跳，请查看诊断信息或重新启动 Word Worker。" />}
               {current.error_detail && <Alert type="error" showIcon message={current.error_code || "生成失败"} description={current.error_detail} />}
@@ -114,11 +160,11 @@ export default function GenerationPanel({ project, isAdmin }: { project: Project
           <List
             locale={{ emptyText: "尚未生成文档" }}
             dataSource={documents.data ?? []}
-            renderItem={(document) => (
-              <List.Item actions={[<a key="download" href={document.download_url}>下载</a>]}>
+            renderItem={(document, index) => (
+              <List.Item actions={[<Button key="download" type="link" size="small" icon={<DownloadOutlined />} href={document.download_url}>下载</Button>]}>
                 <List.Item.Meta
                   avatar={<Avatar icon={<FileWordOutlined />} />}
-                  title={formatLocalDateTime(document.created_at)}
+                  title={<>{formatLocalDateTime(document.created_at)}{index === 0 && <Tag color="green" style={{ marginLeft: 8 }}>最新</Tag>}</>}
                   description={`SHA ${document.file_sha256.slice(0, 12)}…`}
                 />
               </List.Item>

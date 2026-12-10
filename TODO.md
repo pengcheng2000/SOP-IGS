@@ -6,11 +6,11 @@
 
 * After any future master change, re-review it and update `approved_master_sha256` in that template's `manifest.yaml` (deployments then need nothing).
 * Complete cross-machine browser UAT for both product choices through `http://10.122.3.224:8010`.
-* Business-confirm the 2026-11-12 cabinet-plan changes before shipping: new first-page title block (matches the workbook 首页), chapter headings now taken from sheet names, and the project delete button; then deploy with the header compatibility patch.
+* Business-confirm the new `All in One` and `电池箱` test-plan workspaces and generated PDFs (`tests/output/product-plan/`), plus the 2026-11-12 cabinet-plan changes (new first-page title block, chapter headings from sheet names, project delete button), then deploy together with the header compatibility patch.
 
 ## Next
 
-* Deploy the published release to the production computer (all three workflow masters approved; no production-side template review required): back up DB plus originals/processed/outputs/boost/cabinet_plan, rebuild frontend, let API/worker bootstrap add cabinet_plan_* tables, restart the single interactive worker, and verify the sequential business → document → details creation flow for all three workflows remotely; keep API/worker template directories aligned and confirm the registered master hash after rollout. Production reached bf9edcd; cabinet-plan Word opening requires the header compatibility patch.
+* Deploy the published release to the production computer (all five workflow masters approved; no production-side template review required): back up DB plus originals/processed/outputs/boost/cabinet_plan/product_plan, rebuild frontend, let API/worker bootstrap add `cabinet_plan_*` and `product_plan_*` tables, restart the single interactive worker, and verify the sequential business → document → details creation flow for all four products remotely; keep API/worker template directories aligned and confirm the registered master hashes after rollout. Production reached bf9edcd; cabinet-plan Word opening requires the header compatibility patch.
 
 * Register `http://10.122.3.224:8010/api/auth/feishu/callback` in the Feishu application, confirm its employee availability scope/permissions, and complete a real QR-code login. Add admin open IDs later if automatic Feishu-admin promotion is required.
 * Keep monitoring unattended 02:00 backups; the 2026-10-20 run returned result 0.

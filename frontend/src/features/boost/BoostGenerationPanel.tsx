@@ -1,4 +1,4 @@
-import { CheckCircleFilled, FileWordOutlined } from "@ant-design/icons";
+import { ArrowRightOutlined, CheckCircleFilled, DownloadOutlined, FileWordOutlined } from "@ant-design/icons";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, App as AntApp, Avatar, Button, Card, Checkbox, Col, Collapse, Descriptions, List, Progress, Row, Statistic, Tag, Timeline, Typography } from "antd";
 import { useEffect, useState } from "react";
@@ -9,7 +9,21 @@ import type { BoostDocumentRecord, BoostPreflight, BoostProject, BoostTask } fro
 
 const { Title, Text } = Typography;
 
-export default function BoostGenerationPanel({ project, isAdmin, apiBase = "/api/boost", queryPrefix = "boost", sourceLabel = "测试项分类表" }: { project: Pick<BoostProject, "id" | "revision">; isAdmin: boolean; apiBase?: string; queryPrefix?: string; sourceLabel?: string }) {
+export default function BoostGenerationPanel({
+  project,
+  isAdmin,
+  apiBase = "/api/boost",
+  queryPrefix = "boost",
+  sourceLabel = "测试项分类表",
+  onNavigateStep,
+}: {
+  project: Pick<BoostProject, "id" | "revision">;
+  isAdmin: boolean;
+  apiBase?: string;
+  queryPrefix?: string;
+  sourceLabel?: string;
+  onNavigateStep?: (step: "source" | "info") => void;
+}) {
   const { message } = AntApp.useApp();
   const [taskId, setTaskId] = useState<string>();
   const [warningsAccepted, setWarningsAccepted] = useState(false);
@@ -43,8 +57,21 @@ export default function BoostGenerationPanel({ project, isAdmin, apiBase = "/api
   });
 
   const current = task.data;
-  const canGenerate = Boolean(preflight.data?.ready) && (!preflight.data?.warning_confirmation_required || warningsAccepted);
+  const isRunning = Boolean(current && !["succeeded", "failed"].includes(current.status));
+  const canGenerate = Boolean(preflight.data?.ready) && (!preflight.data?.warning_confirmation_required || warningsAccepted) && !isRunning;
   const stats = preflight.data?.stats ?? {};
+  const latestDoc = documents.data?.[0];
+
+  function blockerAction(code: string) {
+    if (!onNavigateStep) return undefined;
+    if (code === "MISSING_SOURCE_FILE" || code === "SOURCE_FILE_INVALID") {
+      return <Button size="small" type="link" onClick={() => onNavigateStep("source")}>前往上传 <ArrowRightOutlined /></Button>;
+    }
+    if (code === "MISSING_REQUIRED_FIELD" || code === "INVALID_FIELD") {
+      return <Button size="small" type="link" onClick={() => onNavigateStep("info")}>前往补填 <ArrowRightOutlined /></Button>;
+    }
+    return undefined;
+  }
 
   return (
     <Row gutter={20}>
@@ -59,14 +86,16 @@ export default function BoostGenerationPanel({ project, isAdmin, apiBase = "/api
             <Col span={8}><Statistic title="表格" value={stats.table_count ?? 0} /></Col>
             <Col span={8}><Statistic title="图片" value={stats.image_count ?? 0} /></Col>
           </Row>
-          {preflight.data?.blockers.map((item) => <Alert key={item.code} type="error" showIcon message={item.message} />)}
+          {preflight.data?.blockers.map((item) => (
+            <Alert key={item.code} type="error" showIcon message={item.message} action={blockerAction(item.code)} />
+          ))}
           {preflight.data?.warnings.map((item) => <Alert key={item.code} type="warning" showIcon message={item.message} />)}
           {preflight.data?.warning_confirmation_required && (
             <Checkbox className="warning-confirm" checked={warningsAccepted} onChange={(event) => setWarningsAccepted(event.target.checked)}>
               我已确认{sourceLabel}中的提醒，仍继续生成本次 DOCX
             </Checkbox>
           )}
-          <Button type="primary" size="large" icon={<FileWordOutlined />} disabled={!canGenerate} loading={generate.isPending} onClick={() => generate.mutate()}>生成 DOCX</Button>
+          <Button type="primary" size="large" icon={<FileWordOutlined />} disabled={!canGenerate} loading={generate.isPending || isRunning} onClick={() => generate.mutate()}>生成 DOCX</Button>
 
           {current && (
             <div className="task-progress">
@@ -75,6 +104,12 @@ export default function BoostGenerationPanel({ project, isAdmin, apiBase = "/api
                 percent={current.progress_percent}
                 status={current.status === "failed" ? "exception" : current.status === "succeeded" ? "success" : "active"}
               />
+              {current.status === "succeeded" && latestDoc && (
+                <div className="task-success-cta">
+                  <Text strong>文档已生成完成，可直接下载</Text>
+                  <Button type="primary" icon={<DownloadOutlined />} href={latestDoc.download_url}>下载最新 DOCX</Button>
+                </div>
+              )}
               {current.stalled && <Alert type="error" showIcon message="任务可能已经卡住" description="超过 120 秒没有收到 Worker 心跳，请检查 Word Worker 是否在运行。" />}
               {current.error_detail && <Alert type="error" showIcon message={current.error_code || "生成失败"} description={current.error_detail} />}
               {isAdmin && (
@@ -104,9 +139,13 @@ export default function BoostGenerationPanel({ project, isAdmin, apiBase = "/api
           <List
             locale={{ emptyText: "尚未生成文档" }}
             dataSource={documents.data ?? []}
-            renderItem={(document) => (
-              <List.Item actions={[<a key="download" href={document.download_url}>下载</a>]}>
-                <List.Item.Meta avatar={<Avatar icon={<FileWordOutlined />} />} title={formatLocalDateTime(document.created_at)} description={`SHA ${document.file_sha256.slice(0, 12)}…`} />
+            renderItem={(document, index) => (
+              <List.Item actions={[<Button key="download" type="link" size="small" icon={<DownloadOutlined />} href={document.download_url}>下载</Button>]}>
+                <List.Item.Meta
+                  avatar={<Avatar icon={<FileWordOutlined />} />}
+                  title={<>{formatLocalDateTime(document.created_at)}{index === 0 && <Tag color="green" style={{ marginLeft: 8 }}>最新</Tag>}</>}
+                  description={`SHA ${document.file_sha256.slice(0, 12)}…`}
+                />
               </List.Item>
             )}
           />

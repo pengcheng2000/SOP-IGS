@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 $Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $Destination = Join-Path $BackupRoot $Stamp
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-foreach ($Folder in @("outputs", "originals", "processed", "boost", "cabinet_plan")) {
+foreach ($Folder in @("outputs", "originals", "processed", "boost", "cabinet_plan", "product_plan")) {
     $Source = Join-Path $DataRoot $Folder
     if (Test-Path -LiteralPath $Source) {
         Copy-Item -LiteralPath $Source -Destination $Destination -Recurse

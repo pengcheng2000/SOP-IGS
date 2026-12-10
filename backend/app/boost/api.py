@@ -221,7 +221,10 @@ def update_project(
         if problems:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "；".join(problems))
     for key, value in values.items():
-        setattr(project, key, value.strip() if key == "name" else value)
+        if key == "fields":
+            project.fields = {**(project.fields or {}), **value}
+        else:
+            setattr(project, key, value.strip() if key == "name" else value)
     project.revision += 1
     db.add(
         AuditEvent(

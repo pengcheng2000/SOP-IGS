@@ -1,7 +1,9 @@
 .source-current { margin-top: 20px; }
+.source-issues { margin-top: 14px; display: grid; gap: 10px; }
 .source-issues ul { margin: 4px 0 0; padding-left: 18px; }
-.source-issues li { margin: 2px 0; }
+.source-issues li { margin: 3px 0; }
 .source-preview { margin-top: 16px; }
+.source-preview-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .preview-chapter { font-weight: 600; }
 .preview-heading { margin: 14px 0 6px; font-weight: 600; }
 .preview-heading.level-4 { margin-left: 18px; font-weight: 500; }
@@ -32,7 +34,7 @@
 .template-banner-icon { font-size: 26px; color: #0f766e; margin-top: 2px; }
 .template-banner h4 { margin: 0 0 2px; font-size: 16px; color: #0b4f47; }
 .template-banner p { margin: 0; color: #38605a; font-size: 13px; line-height: 1.7; }
-.template-banner .ant-btn { flex: none; height: 44px; padding: 0 22px; font-weight: 600; box-shadow: 0 6px 16px rgba(15,118,110,.28); }
+.template-banner .ant-btn { flex: none; height: 42px; padding: 0 20px; font-weight: 600; box-shadow: 0 6px 16px rgba(15,118,110,.25); }
 @media (max-width: 700px) { .template-banner { flex-direction: column; align-items: stretch; } }
 
 .boost-workspace .preview-table tr.header td { font-weight: normal; }

@@ -9,7 +9,13 @@ import yaml
 from app.services.template_approval import apply_manifest_approval
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATES = ["liquid-cooled-cabinet", "boost-integrated-unit", "cabinet-test-plan"]
+TEMPLATES = [
+    "liquid-cooled-cabinet",
+    "boost-integrated-unit",
+    "cabinet-test-plan",
+    "aio-test-plan",
+    "battery-box-test-plan",
+]
 
 
 def template(status: str) -> SimpleNamespace:

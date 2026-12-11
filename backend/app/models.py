@@ -290,3 +290,20 @@ class AuditEvent(Base):
     resource_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class UserFeedback(Base, TimestampMixin):
+    __tablename__ = "user_feedbacks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid4)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    category: Mapped[str] = mapped_column(String(30), default="bug")
+    content: Mapped[str] = mapped_column(Text)
+    context_kind: Mapped[str] = mapped_column(String(40), default="")
+    context_project_id: Mapped[str] = mapped_column(String(36), default="")
+    context_project_name: Mapped[str] = mapped_column(String(200), default="")
+    context_step: Mapped[str] = mapped_column(String(40), default="")
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    admin_note: Mapped[str] = mapped_column(Text, default="")
+    resolved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

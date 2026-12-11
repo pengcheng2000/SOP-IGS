@@ -3,6 +3,7 @@ import {
   ArrowLeftOutlined,
   ClusterOutlined,
   DatabaseOutlined,
+  DownloadOutlined,
   FileExcelOutlined,
   FileImageOutlined,
   RightOutlined,
@@ -10,7 +11,7 @@ import {
 } from "@ant-design/icons";
 import { Button, Form, Input, Modal, Tag, Typography } from "antd";
 import { useState } from "react";
-import { BUSINESSES, DOCUMENTS, type BusinessKind, type DocumentKind } from "../projectKinds";
+import { BUSINESSES, DOCUMENTS, PLAN_TEMPLATES, type BusinessKind, type DocumentKind } from "../projectKinds";
 
 const { Title, Text } = Typography;
 
@@ -223,6 +224,18 @@ export default function CreateProjectDialog({
                 placeholder="说明产品、使用场景和本次测试差异"
               />
             </Form.Item>
+            {isPlan && planAvailability[business] && (
+              <div className="project-create-template-tip">
+                <FileExcelOutlined />
+                <span>
+                  还没有填好的 Excel？可先
+                  <a href={PLAN_TEMPLATES[business].href}>
+                    <DownloadOutlined /> 下载《{businessLabel}测试方案》标准模板
+                  </a>
+                  ，离线填好后再创建项目。
+                </span>
+              </div>
+            )}
             <div className="project-create-actions">
               <Button disabled={busy} icon={<ArrowLeftOutlined />} onClick={() => setStage("document")}>
                 返回选择文档

@@ -37,6 +37,20 @@ class AdminUserCreate(BaseModel):
     role: str = Field(default="user", pattern=r"^(admin|user)$")
 
 
+class FeedbackCreate(BaseModel):
+    category: str = Field(default="bug", pattern=r"^(bug|template|suggestion|other)$")
+    content: str = Field(min_length=1, max_length=2000)
+    context_kind: str = Field(default="", max_length=40)
+    context_project_id: str = Field(default="", max_length=36)
+    context_project_name: str = Field(default="", max_length=200)
+    context_step: str = Field(default="", max_length=40)
+
+
+class AdminFeedbackUpdate(BaseModel):
+    status: str | None = Field(default=None, pattern=r"^(open|resolved)$")
+    admin_note: str | None = Field(default=None, max_length=2000)
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)

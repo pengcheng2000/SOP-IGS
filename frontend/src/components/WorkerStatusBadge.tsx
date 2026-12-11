@@ -3,7 +3,7 @@ import { Tooltip } from "antd";
 import { api } from "../api";
 import { formatLocalDateTime } from "../time";
 
-/** Compact status pill in the top header showing Word Worker liveness at a glance. */
+/** Quiet status indicator in the top header; stays subtle when healthy and highlights when offline. */
 export default function WorkerStatusBadge() {
   const status = useQuery({
     queryKey: ["worker-status"],
@@ -19,7 +19,7 @@ export default function WorkerStatusBadge() {
     <Tooltip title={tip}>
       <span className={`worker-pill ${online ? "is-online" : "is-offline"}`} role="status">
         <span className="worker-pill-dot" aria-hidden="true" />
-        <span className="worker-pill-label">{online ? "文档引擎在线" : "Worker 离线"}</span>
+        <span className="worker-pill-label">{online ? "引擎正常" : "引擎离线"}</span>
       </span>
     </Tooltip>
   );

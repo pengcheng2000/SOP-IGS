@@ -1,29 +1,34 @@
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
+  DashboardOutlined,
+  DownOutlined,
+  DownloadOutlined,
+  FileExcelOutlined,
   FileWordOutlined,
   FolderOpenOutlined,
   KeyOutlined,
   LogoutOutlined,
+  MessageOutlined,
   PlusOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
-  ThunderboltOutlined,
-  UserAddOutlined
+  ThunderboltOutlined
 } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   App as AntApp,
   Avatar,
+  Badge,
   Button,
   Card,
   Col,
+  Dropdown,
   Empty,
   Form,
   Input,
   Layout,
-  List,
   Modal,
   Row,
   Segmented,
@@ -31,32 +36,34 @@ import {
   Skeleton,
   Space,
   Spin,
-  Switch,
   Tag,
   Typography
 } from "antd";
+import type { MenuProps } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, setCsrfToken } from "./api";
 import BrandLogo from "./components/BrandLogo";
 import CreateProjectDialog from "./components/CreateProjectDialog";
+import FeedbackModal from "./components/FeedbackModal";
 import FeishuQrLogin from "./components/FeishuQrLogin";
 import ProjectDeleteButton from "./components/ProjectDeleteButton";
 import TestPeriodInput from "./components/TestPeriodInput";
 import WorkerStatusBadge from "./components/WorkerStatusBadge";
+import AdminCenter, { useAdminOverview } from "./features/admin/AdminCenter";
 import BoostProjectCard from "./features/boost/BoostProjectCard";
 import BoostWorkspace, { useBoostConfig } from "./features/boost/BoostWorkspace";
 import CabinetPlanWorkspace, { CabinetPlanCard, useCabinetPlanConfig } from "./features/cabinet-plan/CabinetPlanWorkspace";
 import type { CabinetPlanProject } from "./features/cabinet-plan/types";
 import ProductPlanWorkspace, { ProductPlanCard, useProductPlanConfig } from "./features/product-plan/ProductPlanWorkspace";
 import type { ProductPlanProject } from "./features/product-plan/types";
-import { BUSINESSES, type BusinessKind, type DocumentKind, type ProductPlanKind } from "./projectKinds";
+import { BUSINESSES, PLAN_TEMPLATES, type BusinessKind, type DocumentKind, type ProductPlanKind } from "./projectKinds";
 import { navigateHash, parseHashRoute, type AppRoute } from "./hashRoute";
 import { formatLocalDateTime } from "./time";
 import type { BoostProject } from "./features/boost/types";
 import GenerationPanel from "./features/generation/GenerationPanel";
 import PhotoWorkspace from "./features/photos/PhotoWorkspace";
 import TestSelection from "./features/test-selection/TestSelection";
-import type { ManagedUser, Project, TreeItem, User } from "./types";
+import type { Project, TreeItem, User } from "./types";
 
 const { Header, Content } = Layout;
 const { Title, Text, Paragraph } = Typography;
@@ -227,6 +234,40 @@ function ProjectList({
     },
     onError: (error) => message.error(error.message)
   });
+  const templateMenuItems: MenuProps["items"] = [
+    {
+      key: "hint",
+      type: "group",
+      label: "离线填写 Excel，完成后再新建项目上传",
+      children: (
+        [
+          { kind: "cabinet" as const, available: Boolean(planConfig.data?.available) },
+          { kind: "boost" as const, available: Boolean(boostConfig.data?.available) },
+          { kind: "aio" as const, available: Boolean(aioConfig.data?.available) },
+          { kind: "battery-box" as const, available: Boolean(batteryBoxConfig.data?.available) }
+        ]
+      ).map(({ kind, available }) => {
+        const tpl = PLAN_TEMPLATES[kind];
+        return {
+          key: kind,
+          disabled: !available,
+          icon: <FileExcelOutlined style={{ color: available ? "#0f766e" : undefined }} />,
+          label: (
+            <a
+              href={available ? tpl.href : undefined}
+              className="template-menu-link"
+              onClick={(e) => {
+                if (!available) e.preventDefault();
+              }}
+            >
+              <strong>{tpl.label}</strong>
+              <small>{available ? tpl.subtitle : "模板暂不可用"}</small>
+            </a>
+          )
+        };
+      })
+    }
+  ];
   return (
     <main className="page-shell">
       <section className="hero-row">
@@ -235,7 +276,14 @@ function ProjectList({
           <Title>测试 SOP 项目</Title>
           <Paragraph>按业务创建测试报告或测试方案，上传资料并生成可编辑 Word。</Paragraph>
         </div>
-        <Button type="primary" size="large" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>新建项目</Button>
+        <Space size={10} wrap>
+          <Dropdown menu={{ items: templateMenuItems }} trigger={["click"]} placement="bottomRight">
+            <Button size="large" icon={<DownloadOutlined />}>
+              下载标准模板 <DownOutlined style={{ fontSize: 11 }} />
+            </Button>
+          </Dropdown>
+          <Button type="primary" size="large" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>新建项目</Button>
+        </Space>
       </section>
       {listItems.length > 0 && (
         <section className="project-toolbar" aria-label="项目筛选与搜索">
@@ -459,71 +507,6 @@ function Workspace({
   );
 }
 
-function UserAdmin({ open, onClose, currentUserId }: { open: boolean; onClose: () => void; currentUserId: string }) {
-  const { message } = AntApp.useApp();
-  const queryClient = useQueryClient();
-  const [form] = Form.useForm();
-  const users = useQuery({ queryKey: ["admin-users"], queryFn: () => api<ManagedUser[]>("/api/admin/users"), enabled: open });
-  const create = useMutation({
-    mutationFn: (values: Record<string, string>) => api("/api/admin/users", { method: "POST", body: JSON.stringify({ ...values, role: "user" }) }),
-    onSuccess: () => { form.resetFields(); queryClient.invalidateQueries({ queryKey: ["admin-users"] }); message.success("账号已创建"); },
-    onError: (error) => message.error(error.message)
-  });
-  const update = useMutation({
-    mutationFn: ({ id, ...values }: { id: string; role?: string; is_active?: boolean }) =>
-      api<ManagedUser>(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(values) }),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["admin-users"] }); message.success("权限已更新"); },
-    onError: (error) => message.error(error.message)
-  });
-  return (
-    <Modal title="账号与权限管理" open={open} onCancel={onClose} footer={null} width={640}>
-      <List
-        size="small"
-        loading={users.isLoading}
-        dataSource={users.data ?? []}
-        renderItem={(item) => {
-          const self = item.id === currentUserId;
-          return (
-            <List.Item
-              extra={
-                <Space>
-                  <Select
-                    size="small"
-                    value={item.role}
-                    disabled={self || update.isPending}
-                    style={{ width: 96 }}
-                    options={[{ value: "user", label: "普通用户" }, { value: "admin", label: "管理员" }]}
-                    onChange={(role) => update.mutate({ id: item.id, role })}
-                  />
-                  <Switch
-                    checked={item.is_active}
-                    disabled={self || update.isPending}
-                    checkedChildren="启用"
-                    unCheckedChildren="停用"
-                    onChange={(isActive) => update.mutate({ id: item.id, is_active: isActive })}
-                  />
-                </Space>
-              }
-            >
-              <List.Item.Meta
-                avatar={<Avatar>{item.display_name.slice(0, 1)}</Avatar>}
-                title={<Space size={6}>{item.display_name}{item.providers.map((provider) => <Tag key={provider} color={provider === "feishu" ? "blue" : "default"}>{provider === "feishu" ? "正泰飞讯" : "本地"}</Tag>)}</Space>}
-                description={item.username ?? "正泰飞讯账号"}
-              />
-            </List.Item>
-          );
-        }}
-      />
-      <Title level={5}>创建本地普通用户</Title>
-      <Form form={form} layout="vertical" onFinish={(values) => create.mutate(values)}>
-        <Row gutter={12}><Col span={12}><Form.Item name="username" label="用户名" rules={[{ required: true }]}><Input /></Form.Item></Col><Col span={12}><Form.Item name="display_name" label="显示名" rules={[{ required: true }]}><Input /></Form.Item></Col></Row>
-        <Form.Item name="password" label="初始密码" rules={[{ required: true, min: 10 }]}><Input.Password /></Form.Item>
-        <Button type="primary" htmlType="submit" loading={create.isPending}>创建账号</Button>
-      </Form>
-    </Modal>
-  );
-}
-
 function ChangePassword({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { message } = AntApp.useApp();
   const [form] = Form.useForm();
@@ -571,7 +554,7 @@ function RouteWorkspace({
   onStepChange,
   isAdmin
 }: {
-  route: Exclude<AppRoute, { kind: "list" }>;
+  route: Exclude<AppRoute, { kind: "list" } | { kind: "admin" }>;
   cached?: Project | BoostProject | CabinetPlanProject | ProductPlanProject;
   onBack: () => void;
   onStepChange: (step: string) => void;
@@ -626,9 +609,12 @@ function AppContent() {
   const [checking, setChecking] = useState(true);
   const [route, setRoute] = useState<AppRoute>(() => parseHashRoute(window.location.hash));
   const [cachedProject, setCachedProject] = useState<Project | BoostProject | CabinetPlanProject | ProductPlanProject>();
-  const [userModal, setUserModal] = useState(false);
   const [passwordModal, setPasswordModal] = useState(false);
+  const [feedbackModal, setFeedbackModal] = useState<{ open: boolean; tab: "submit" | "mine" }>({ open: false, tab: "submit" });
   const queryClient = useQueryClient();
+  const isAdmin = user?.role === "admin";
+  const adminOverview = useAdminOverview(Boolean(isAdmin));
+
   useEffect(() => {
     const onHashChange = () => setRoute(parseHashRoute(window.location.hash));
     window.addEventListener("hashchange", onHashChange);
@@ -642,6 +628,7 @@ function AppContent() {
   }, []);
   if (checking) return <div className="center-screen"><Spin size="large" /></div>;
   if (!user) return <Login onLogin={setUser} />;
+
   function openRoute(next: AppRoute, project?: Project | BoostProject | CabinetPlanProject | ProductPlanProject) {
     setCachedProject(project);
     setRoute(next);
@@ -661,7 +648,61 @@ function AppContent() {
     queryClient.clear();
     setUser(undefined);
   }
+
   const inWorkspace = route.kind !== "list";
+  const adminAlertCount =
+    (adminOverview.data?.alerts.open_feedbacks ?? 0) +
+    (adminOverview.data?.alerts.failed_tasks_7d ?? 0) +
+    (adminOverview.data?.alerts.failed_sources_7d ?? 0);
+
+  const feedbackContext =
+    route.kind === "list" || route.kind === "admin"
+      ? { kind: route.kind }
+      : {
+          kind: route.kind,
+          projectId: route.id,
+          projectName: cachedProject && cachedProject.id === route.id ? cachedProject.name : "",
+          step: route.step || ""
+        };
+
+  const userMenuItems: MenuProps["items"] = [
+    {
+      key: "profile",
+      disabled: true,
+      label: (
+        <div className="user-menu-profile">
+          <strong>{user.display_name}</strong>
+          <span>{isAdmin ? "系统管理员" : "普通成员"}</span>
+        </div>
+      )
+    },
+    { type: "divider" },
+    ...(user.can_change_password
+      ? [
+          {
+            key: "password",
+            icon: <KeyOutlined />,
+            label: "修改密码",
+            onClick: () => setPasswordModal(true)
+          }
+        ]
+      : []),
+    {
+      key: "my-feedback",
+      icon: <MessageOutlined />,
+      label: "我的反馈记录",
+      onClick: () => setFeedbackModal({ open: true, tab: "mine" })
+    },
+    { type: "divider" },
+    {
+      key: "logout",
+      icon: <LogoutOutlined />,
+      label: "退出登录",
+      danger: true,
+      onClick: () => void logout()
+    }
+  ];
+
   return (
     <Layout className="app-layout">
       <Header className="app-header">
@@ -674,16 +715,66 @@ function AppContent() {
           <BrandLogo compact />
           <div><b>SOP 智能生成</b><small>DOCUMENT ENGINE</small></div>
         </button>
-        <Space>
+        <div className="header-actions">
           <WorkerStatusBadge />
-          <Text>你好，{user.display_name}</Text>
-          {user.role === "admin" && <Button type="text" icon={<UserAddOutlined />} onClick={() => setUserModal(true)}>账号</Button>}
-          {user.can_change_password && <Button type="text" icon={<KeyOutlined />} onClick={() => setPasswordModal(true)}>修改密码</Button>}
-          <Button type="text" icon={<LogoutOutlined />} onClick={logout}>退出</Button>
-        </Space>
+          <Button
+            type="text"
+            size="small"
+            className="header-tool-btn"
+            icon={<MessageOutlined />}
+            onClick={() => setFeedbackModal({ open: true, tab: "submit" })}
+          >
+            反馈
+          </Button>
+          {isAdmin && (
+            <Badge count={adminAlertCount} size="small" offset={[-2, 2]}>
+              <button
+                type="button"
+                className={`header-admin-btn ${route.kind === "admin" ? "is-active" : ""}`}
+                onClick={() => openRoute({ kind: "admin", tab: "overview" })}
+              >
+                <DashboardOutlined />
+                <span>管理中心</span>
+              </button>
+            </Badge>
+          )}
+          <span className="header-divider" aria-hidden="true" />
+          <Dropdown menu={{ items: userMenuItems }} trigger={["click"]} placement="bottomRight">
+            <button type="button" className="header-user-pill" aria-label="个人菜单">
+              <Avatar size={26} className="header-user-avatar">
+                {user.display_name.slice(0, 1).toUpperCase()}
+              </Avatar>
+              <span className="header-user-name">{user.display_name}</span>
+              {isAdmin && <span className="header-role-chip">管理员</span>}
+              <DownOutlined className="header-user-caret" />
+            </button>
+          </Dropdown>
+        </div>
       </Header>
       <Content>
-        {route.kind !== "list" ? (
+        {route.kind === "admin" ? (
+          isAdmin ? (
+            <AdminCenter
+              currentUserId={user.id}
+              initialTab={route.tab}
+              onTabChange={(tab) => {
+                const updated: AppRoute = { kind: "admin", tab };
+                setRoute(updated);
+                navigateHash(updated, true);
+              }}
+              onBack={goHome}
+            />
+          ) : (
+            <main className="workspace-shell">
+              <Alert
+                type="warning"
+                showIcon
+                message="仅管理员可访问管理中心"
+                action={<Button type="primary" size="small" onClick={goHome}>返回项目列表</Button>}
+              />
+            </main>
+          )
+        ) : route.kind !== "list" ? (
           <RouteWorkspace
             key={`${route.kind}:${route.id}`}
             route={route}
@@ -694,7 +785,7 @@ function AppContent() {
               setRoute(updated);
               navigateHash(updated, true);
             }}
-            isAdmin={user.role === "admin"}
+            isAdmin={isAdmin}
           />
         ) : (
           <ProjectList
@@ -705,8 +796,13 @@ function AppContent() {
           />
         )}
       </Content>
-      <UserAdmin open={userModal} onClose={() => setUserModal(false)} currentUserId={user.id} />
       <ChangePassword open={passwordModal} onClose={() => setPasswordModal(false)} />
+      <FeedbackModal
+        open={feedbackModal.open}
+        initialTab={feedbackModal.tab}
+        context={feedbackContext}
+        onClose={() => setFeedbackModal((prev) => ({ ...prev, open: false }))}
+      />
     </Layout>
   );
 }

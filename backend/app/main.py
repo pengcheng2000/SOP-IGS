@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from .api import admin, advice, auth, generation, photos, projects
+from .api import admin, advice, auth, feedback, generation, photos, projects
 from .boost.api import router as boost_router
 from .boost.bootstrap import bootstrap_boost
 from .bootstrap import bootstrap
@@ -120,6 +120,7 @@ def ready() -> JSONResponse:
 
 app.include_router(auth.router, prefix="/api")
 app.include_router(admin.router, prefix="/api")
+app.include_router(feedback.router, prefix="/api")
 app.include_router(projects.router, prefix="/api")
 app.include_router(photos.router, prefix="/api")
 app.include_router(advice.router, prefix="/api")

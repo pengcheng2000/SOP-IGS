@@ -8,6 +8,9 @@ export type ManagedUser = {
   display_name: string;
   role: string;
   is_active: boolean;
+  project_count?: number;
+  generated_count?: number;
+  last_active_at?: string | null;
 };
 
 export type Project = {
